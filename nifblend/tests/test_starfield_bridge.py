@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -11,13 +12,17 @@ import pytest
 
 from nifblend.bridge.external_assets import StaticExternalAssetResolver
 from nifblend.bridge.games.starfield import (
+    STARFIELD_METRIC_TO_NIF,
     StarfieldExternalMeshError,
     decode_external_mesh,
     find_starfield_material_path,
     load_bsgeometry_material,
+    resolve_bsgeometry_bone_palette,
     starfield_mesh_to_mesh_data,
 )
 from nifblend.bridge.mesh_in import BSGeometryMeshRef
+from nifblend.format.generated.blocks import BSGeometry, BSSkinInstance, SkinAttach
+from nifblend.format.generated.structs import SizedString
 from nifblend.format.starfield_mesh import (
     StarfieldMeshData,
     StarfieldMeshLOD,
@@ -49,10 +54,34 @@ def test_starfield_mesh_to_mesh_data_preserves_arrays() -> None:
     )
     md = starfield_mesh_to_mesh_data(src, name="X")
     assert md.name == "X"
-    np.testing.assert_array_equal(md.positions, src.positions)
+    np.testing.assert_allclose(md.positions, src.positions * STARFIELD_METRIC_TO_NIF, atol=2e-5)
     np.testing.assert_array_equal(md.triangles, src.triangles)
     assert md.uv is not None
     np.testing.assert_array_equal(md.uv, src.uv)
+
+
+def test_starfield_bridge_preserves_wide_bone_indices_and_tangent_sign():
+    source = StarfieldMeshData(
+        positions=np.array([[1, 0, 0]], dtype=np.float32),
+        bone_indices=np.array([[300]], dtype=np.uint16),
+        bone_weights=np.array([[1]], dtype=np.float32),
+        normals=np.array([[0, 0, 1]], dtype=np.float32),
+        tangents=np.array([[1, 0, 0]], dtype=np.float32),
+        tangent_signs=np.array([-1], dtype=np.float32),
+    )
+    decoded = starfield_mesh_to_mesh_data(source, name="Wide palette")
+    assert decoded.bone_indices[0, 0] == 300
+    np.testing.assert_array_equal(decoded.bitangents, [[0, -1, 0]])
+
+
+def test_starfield_skin_attach_names_replace_null_node_references():
+    attachment = SkinAttach(num_bones=2, bones=[
+        SizedString(length=5, value=list(b"Chest")), SizedString(length=3, value=list(b"Arm")),
+    ])
+    instance = BSSkinInstance(num_bones=2, bones=[-1, -1])
+    geometry = BSGeometry(skin=1, extra_data_list=[-1, 99, 2])
+    table = SimpleNamespace(blocks=[geometry, instance, attachment])
+    assert resolve_bsgeometry_bone_palette(geometry, table) == ["Chest", "Arm"]
 
 
 def test_decode_external_mesh_resolves_and_decodes(tmp_path: Path) -> None:
@@ -94,7 +123,6 @@ def test_decode_external_mesh_corrupt_file_raises(tmp_path: Path) -> None:
 
 # ---------- Phase 9g: BSGeometry → .mat material wiring -------------------
 
-from types import SimpleNamespace  # noqa: E402
 
 _MAT_PAYLOAD = (
     b'{"Type":"Material","Name":"X","BaseColor":[0.1,0.2,0.3],'
@@ -199,7 +227,6 @@ def test_load_bsgeometry_material_unresolved_returns_warning() -> None:
 
 from nifblend.bridge.games.starfield import (  # noqa: E402
     bsgeometry_skin_to_skin_data,
-    resolve_bsgeometry_bone_palette,
 )
 from nifblend.bridge.mesh_in import MeshData  # noqa: E402
 from nifblend.bridge.skin_in import apply_skin_to_object  # noqa: E402

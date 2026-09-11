@@ -33,18 +33,23 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import numpy.typing as npt
 
-from nifblend.format.generated.blocks import (
+from ..format.generated.blocks import (
+    BSDismemberSkinInstance,
+    BSDynamicTriShape,
     BSGeometry,
     BSSubIndexTriShape,
     BSTriShape,
+    NiSkinInstance,
+    NiSkinPartition,
     NiTriShape,
     NiTriShapeData,
     NiTriStrips,
     NiTriStripsData,
+    RootCollisionNode,
 )
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from nifblend.io.block_table import BlockTable
+    from ..io.block_table import BlockTable
 
 
 __all__ = [
@@ -56,9 +61,11 @@ __all__ = [
     "bsgeometry_mesh_refs",
     "bssubindextrishape_segments",
     "bssubindextrishape_to_mesh_data",
+    "bstrishape_geometry_source",
     "bstrishape_to_mesh_data",
     "import_bstrishape",
     "mesh_data_to_blender",
+    "morrowind_collision_indices",
     "nitrishape_to_mesh_data",
     "nitristrips_to_mesh_data",
     "strips_to_triangles",
@@ -90,29 +97,80 @@ class MeshData:
     uv: npt.NDArray[np.float32] | None = None  # (N, 2)
     vertex_colors: npt.NDArray[np.float32] | None = None  # (N, 4) RGBA in [0, 1]
     bone_weights: npt.NDArray[np.float32] | None = None  # (N, 4)
-    bone_indices: npt.NDArray[np.uint8] | None = None  # (N, 4)
+    bone_indices: npt.NDArray[np.uint8] | npt.NDArray[np.uint16] | None = None  # (N, K)
 
 
 # ---- block → MeshData -----------------------------------------------------
 
 
+def morrowind_collision_indices(table: BlockTable) -> set[int]:
+    """Identify collision scene subtrees without following geometry-data refs."""
+    pending = [
+        index for index, block in enumerate(table.blocks) if isinstance(block, RootCollisionNode)
+    ]
+    indices: set[int] = set()
+    while pending:
+        reference = pending.pop()
+        if reference is None:
+            continue
+        index = int(reference)
+        if index < 0 or index == 0xFFFFFFFF or index >= len(table.blocks) or index in indices:
+            continue
+        indices.add(index)
+        pending.extend(getattr(table.blocks[index], "children", None) or [])
+    return indices
+
+
+def bstrishape_geometry_source(block: Any, table: BlockTable | None = None) -> Any:
+    """Resolve the shared SSE partition buffer when a shape has no inline data."""
+    if getattr(block, "vertex_data", None) or table is None:
+        return block
+    if getattr(getattr(table, "ctx", None), "bs_version", None) != 100:
+        return block
+    skin_ref = int(getattr(block, "skin", -1))
+    if skin_ref in (-1, 0xFFFFFFFF):
+        return block
+    if not 0 <= skin_ref < len(table.blocks):
+        raise ValueError("SSE shape has an invalid skin instance reference")
+    instance = table.blocks[skin_ref]
+    if not isinstance(instance, NiSkinInstance | BSDismemberSkinInstance):
+        raise ValueError("SSE shape skin reference is not a NiSkinInstance")
+    partition_ref = instance.skin_partition
+    if not 0 <= partition_ref < len(table.blocks):
+        raise ValueError("SSE skin instance has no valid skin partition")
+    partition = table.blocks[partition_ref]
+    if not isinstance(partition, NiSkinPartition):
+        raise ValueError("SSE skin partition reference is not a NiSkinPartition")
+    return partition
+
+
 def bstrishape_to_mesh_data(
-    block: BSTriShape,
+    block: BSTriShape | BSSubIndexTriShape | BSDynamicTriShape,
     table: BlockTable | None = None,
     *,
     name: str | None = None,
 ) -> MeshData:
     """Convert a parsed :class:`BSTriShape` into a :class:`MeshData`.
 
-    ``table`` is consulted only to resolve ``block.name`` (a u32 index into
-    the header string table) into a Python ``str``. If ``name`` is provided
-    it overrides the lookup, and ``table`` may be ``None`` (useful for
-    synthesised tests).
+    ``table`` resolves the name and, for skinned SSE shapes with no inline
+    data, the shared NiSkinPartition buffer. Inline shapes can omit it when
+    ``name`` is supplied. Dynamic shapes supply position XYZ and bitangent X
+    from their separate Vector4 array, aligned with the packed attribute rows.
     """
     resolved_name = name if name is not None else _resolve_name(block, table)
-    desc = _vertex_desc_attributes(block)
-    vertex_data = block.vertex_data or []
-    triangles = _triangles_to_array(block.triangles or [])
+    source = bstrishape_geometry_source(block, table)
+    desc = _vertex_desc_attributes(source)
+    vertex_data = source.vertex_data or []
+    triangle_records = (
+        source.triangles or []
+        if source is block
+        else [
+            triangle
+            for partition in source.partitions
+            for triangle in (partition.triangles_copy or partition.triangles)
+        ]
+    )
+    triangles = _triangles_to_array(triangle_records)
     positions = _vertices_to_array(vertex_data)
 
     has_uv = bool(desc & _VA_UV)
@@ -121,13 +179,30 @@ def bstrishape_to_mesh_data(
     has_colors = bool(desc & _VA_COLORS)
     has_skin = bool(desc & _VA_SKINNED)
 
+    bitangents = _bitangents_to_array(vertex_data) if has_tangents else None
+    if isinstance(block, BSDynamicTriShape):
+        dynamic_vertices = block.vertices or []
+        if (
+            len(dynamic_vertices) != len(vertex_data)
+            or block.num_vertices != len(dynamic_vertices)
+            or block.dynamic_data_size != len(dynamic_vertices) * 16
+        ):
+            raise ValueError("Inconsistent dynamic vertex array size or attribute count")
+        dynamic_data = np.asarray(
+            [(vertex.x, vertex.y, vertex.z, vertex.w) for vertex in dynamic_vertices],
+            dtype=np.float32,
+        ).reshape(-1, 4)
+        positions = dynamic_data[:, :3].copy()
+        if bitangents is not None:
+            bitangents[:, 0] = dynamic_data[:, 3]
+
     return MeshData(
         name=resolved_name,
         positions=positions,
         triangles=triangles,
         normals=_byte_vec3_to_unit(vertex_data, "normal") if has_normals else None,
         tangents=_byte_vec3_to_unit(vertex_data, "tangent") if has_tangents else None,
-        bitangents=_bitangents_to_array(vertex_data) if has_tangents else None,
+        bitangents=bitangents,
         uv=_uvs_to_array(vertex_data) if has_uv else None,
         vertex_colors=_colors_to_array(vertex_data) if has_colors else None,
         bone_weights=_bone_weights_to_array(vertex_data) if has_skin else None,
@@ -138,7 +213,7 @@ def bstrishape_to_mesh_data(
 # ---- MeshData → bpy.types.Mesh -------------------------------------------
 
 
-def mesh_data_to_blender(data: MeshData, *, bpy: Any = None) -> Any:
+def mesh_data_to_blender(data: MeshData, *, bpy: Any = None, smooth_faces: bool = False) -> Any:
     """Materialise ``data`` as a Blender ``bpy.types.Mesh``.
 
     ``bpy`` is injected so headless tests can pass a fake module; production
@@ -153,6 +228,9 @@ def mesh_data_to_blender(data: MeshData, *, bpy: Any = None) -> Any:
         [],
         data.triangles.tolist(),
     )
+    if smooth_faces:
+        for polygon in mesh.polygons:
+            polygon.use_smooth = True
 
     if data.normals is not None:
         # Per-loop normals; replicate the per-vertex normal across each
@@ -189,7 +267,7 @@ def mesh_data_to_blender(data: MeshData, *, bpy: Any = None) -> Any:
 
 
 def import_bstrishape(
-    block: BSTriShape,
+    block: BSTriShape | BSSubIndexTriShape | BSDynamicTriShape,
     table: BlockTable | None = None,
     *,
     name: str | None = None,

@@ -66,26 +66,15 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import numpy.typing as npt
 
-from nifblend.bridge.animation_in import (
-    DEFAULT_FPS,
-    AnimationData,
-    BoneTrack,
-    BoneTrackMetadata,
-)
-from nifblend.bridge.animation_props import (
-    read_controlled_block_from_pose_bone,
-    read_sequence_metadata_from_action,
-    read_text_keys_from_action,
-)
-from nifblend.format.base import ReadContext
-from nifblend.format.generated.blocks import (
+from ..format.base import ReadContext
+from ..format.generated.blocks import (
     NiControllerSequence,
     NiTextKeyExtraData,
     NiTransformData,
     NiTransformInterpolator,
 )
-from nifblend.format.generated.enums import CycleType, KeyType
-from nifblend.format.generated.structs import (
+from ..format.generated.enums import CycleType, KeyType
+from ..format.generated.structs import (
     BSStreamHeader,
     ControlledBlock,
     ExportString,
@@ -99,11 +88,23 @@ from nifblend.format.generated.structs import (
     SizedString,
     Vector3,
 )
-from nifblend.format.generated.structs import (
+from ..format.generated.structs import (
     string as nif_string,
 )
-from nifblend.format.versions import pack_version
-from nifblend.io.block_table import BlockTable
+from ..format.versions import pack_version
+from ..io.block_table import BlockTable
+from .action_curves import action_fcurves
+from .animation_in import (
+    DEFAULT_FPS,
+    AnimationData,
+    BoneTrack,
+    BoneTrackMetadata,
+)
+from .animation_props import (
+    read_controlled_block_from_pose_bone,
+    read_sequence_metadata_from_action,
+    read_text_keys_from_action,
+)
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     pass
@@ -163,8 +164,13 @@ def animation_data_from_blender(
     *,
     fps: float = DEFAULT_FPS,
     pose_bones: Any = None,
+    owner: Any = None,
+    slot: Any = None,
 ) -> AnimationData:
-    """Walk ``action.fcurves`` and reconstruct an :class:`AnimationData`.
+    """Read one Action slot and reconstruct an :class:`AnimationData`.
+
+    Multi-slot Actions require an explicit ``slot`` or an ``owner`` whose
+    animation data identifies the slot. Curves from other slots are excluded.
 
     ``pose_bones`` is an optional ``armature.pose.bones`` mapping (or
     ``SimpleNamespace`` fake) used to harvest per-bone
@@ -178,12 +184,13 @@ def animation_data_from_blender(
     :func:`bone_track_to_ni_transform_data` so the same datamodel
     survives a round-trip without doubly-scaling time.
     """
+    fcurves = action_fcurves(action, owner=owner, slot=slot)
     metadata = read_sequence_metadata_from_action(action)
     text_keys = read_text_keys_from_action(action)
 
     # Group fcurves by (bone_name, attr, array_index).
     grouped: dict[str, dict[str, _ChannelStream]] = {}
-    for fc in getattr(action, "fcurves", ()) or ():
+    for fc in fcurves:
         match = _BONE_PATH_RE.match(getattr(fc, "data_path", "") or "")
         if match is None:
             continue
@@ -216,7 +223,7 @@ def animation_data_from_blender(
         # default. Fall back to the Action's frame_range so brand-new
         # in-Blender Actions get a sensible NIF window.
         if start_time == 0.0 and stop_time == 0.0:
-            start_time, stop_time = _action_time_range(action, inv_fps=inv_fps)
+            start_time, stop_time = _action_time_range(action, tracks=tracks, inv_fps=inv_fps)
     else:
         weight = 1.0
         frequency = 1.0
@@ -225,7 +232,7 @@ def animation_data_from_blender(
         accum_flags = 0
         phase = 0.0
         play_backwards = False
-        start_time, stop_time = _action_time_range(action, inv_fps=inv_fps)
+        start_time, stop_time = _action_time_range(action, tracks=tracks, inv_fps=inv_fps)
 
     return AnimationData(
         name=str(getattr(action, "name", "") or ""),
@@ -411,11 +418,31 @@ def _scale_channel_to_uniform(
     return base, interp
 
 
-def _action_time_range(action: Any, *, inv_fps: float) -> tuple[float, float]:
-    """Fallback ``(start_time, stop_time)`` from the Action's ``frame_range``.
+def _action_time_range(
+    action: Any, *, tracks: list[BoneTrack], inv_fps: float
+) -> tuple[float, float]:
+    """Use selected-slot keys unless an explicit or legacy Action range applies.
 
     Returns ``(0.0, 0.0)`` when the Action exposes no usable range.
     """
+    if hasattr(action, "slots") and not getattr(action, "use_frame_range", False):
+        streams = [
+            stream
+            for track in tracks
+            for stream in (
+                track.translation,
+                track.rotation_quaternion,
+                *track.rotation_euler,
+                track.scale,
+            )
+            if stream.shape[0]
+        ]
+        if not streams:
+            return 0.0, 0.0
+        return (
+            min(float(stream[:, 0].min()) for stream in streams) * inv_fps,
+            max(float(stream[:, 0].max()) for stream in streams) * inv_fps,
+        )
     fr = getattr(action, "frame_range", None)
     if fr is None:
         return 0.0, 0.0

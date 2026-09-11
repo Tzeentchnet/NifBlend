@@ -30,14 +30,15 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import numpy.typing as npt
 
-from nifblend.format.generated.blocks import (
+from ..format.generated.blocks import (
     BSDismemberSkinInstance,
+    BSTriShape,
     NiNode,
     NiSkinData,
     NiSkinInstance,
     NiSkinPartition,
 )
-from nifblend.format.generated.structs import (
+from ..format.generated.structs import (
     BoneVertData,
     Matrix33,
     NiBound,
@@ -46,10 +47,10 @@ from nifblend.format.generated.structs import (
     Triangle,
     Vector3,
 )
-from nifblend.format.versions import GameProfile
+from ..format.versions import GameProfile
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from nifblend.bridge.skin_in import SkinData
+    from .skin_in import SkinData
 
 __all__ = [
     "BoneLimits",
@@ -60,6 +61,8 @@ __all__ = [
     "build_ni_skin_instance",
     "build_ninode_tree",
     "build_skin_partitions",
+    "build_sse_skin_partition",
+    "matrix_to_nif_transform",
     "matrix_to_translation_rotation_scale",
     "skin_partitions_to_block",
 ]
@@ -238,10 +241,34 @@ def skin_partitions_to_block(
 # ---- classic NiSkinData / NiSkinInstance --------------------------------
 
 
+def build_sse_skin_partition(skin: SkinData, shape: BSTriShape) -> NiSkinPartition:
+    """Build the shared SSE vertex buffer and partitions from an inline shape."""
+    if shape.vertex_desc is None or not (shape.vertex_desc.vertex_attributes & 0x400):
+        raise ValueError("SSE skin partitions require full-precision vertex records")
+    limits = bone_limits_for(GameProfile.SKYRIM_SE)
+    triangles = [(triangle.v1, triangle.v2, triangle.v3) for triangle in shape.triangles]
+    parts = build_skin_partitions(skin, triangles, shape.num_vertices, limits=limits)
+    block = skin_partitions_to_block(parts, num_weights_per_vertex=limits.max_weights_per_vertex)
+    block.vertex_desc = shape.vertex_desc
+    block.vertex_data = list(shape.vertex_data)
+    block.vertex_size = shape.vertex_desc.vertex_data_size * 4
+    block.data_size = len(block.vertex_data) * block.vertex_size
+    for packed, partition in zip(parts, block.partitions, strict=True):
+        partition.vertex_desc = shape.vertex_desc
+        partition.triangles = [
+            Triangle(*(int(vertex) for vertex in triangle))
+            for triangle in packed.vertex_map[packed.triangles]
+        ]
+        partition.triangles_copy = list(partition.triangles)
+    return block
+
+
 def build_ni_skin_data(
     skin: SkinData,
     *,
     skin_transform: NiTransform | None = None,
+    bone_transforms: list[NiTransform] | None = None,
+    positions: npt.ArrayLike | None = None,
 ) -> NiSkinData:
     """Build an :class:`NiSkinData` from ``skin``.
 
@@ -251,7 +278,26 @@ def build_ni_skin_data(
     non-zero weight. Empty bones get an empty ``vertex_weights`` list,
     not pruned -- the palette index has to line up with the parent
     :class:`NiSkinInstance.bones`.
+
+    ``skin_transform`` maps global coordinates to skin coordinates;
+    ``bone_transforms`` maps skin coordinates into each bone's bind space.
+    Omitted transforms retain identity for callers building unbound data.
+    When ``positions`` supplies skin-space vertices, each nonempty bone gets
+    a sphere enclosing its influenced vertices' bone-local axis-aligned box.
+    Without positions, bounds retain the legacy zero default.
     """
+    if bone_transforms is not None and len(bone_transforms) != len(skin.bone_names):
+        raise ValueError("bone_transforms length must match the bone palette size")
+    if positions is not None:
+        positions = np.asarray(positions, dtype=np.float64)
+        if positions.ndim != 2 or positions.shape[1] != 3 or not np.isfinite(positions).all():
+            raise ValueError("Skin positions must be a finite Nx3 array")
+        if (
+            not np.issubdtype(skin.vertex_indices.dtype, np.integer)
+            or np.any(skin.vertex_indices < 0)
+            or np.any(skin.vertex_indices >= len(positions))
+        ):
+            raise ValueError("Skin vertex indices must reference positions")
     block = NiSkinData()
     block.skin_transform = skin_transform if skin_transform is not None else _identity_transform()
     block.num_bones = len(skin.bone_names)
@@ -284,10 +330,16 @@ def build_ni_skin_data(
             ]
 
     block.bone_list = []
-    for entries in bone_lists:
+    for bone_index, entries in enumerate(bone_lists):
         bd = _empty_bone_data()
+        if bone_transforms is not None:
+            bd.skin_transform = bone_transforms[bone_index]
         bd.num_vertices = len(entries)
         bd.vertex_weights = entries
+        if positions is not None:
+            influenced = [entry.index for entry in entries if entry.weight > 0]
+            if influenced:
+                bd.bounding_sphere = _bone_bounding_sphere(positions[influenced], bd.skin_transform)
         block.bone_list.append(bd)
     return block
 
@@ -432,8 +484,7 @@ def _build_skin_partition_compound(
     sp.has_vertex_map = True
     sp.vertex_map = p.vertex_map
     sp.has_vertex_weights = True
-    # SkinPartition stores weights as flat (N * num_weights_per_vertex) f32.
-    sp.vertex_weights = p.vertex_weights.reshape(-1).astype(np.float32, copy=False)
+    sp.vertex_weights = p.vertex_weights.astype(np.float32, copy=False)
     sp.strip_lengths = np.empty(0, dtype=np.uint16)
     sp.has_faces = True
     sp.strips = np.empty(0, dtype=np.uint16)
@@ -441,7 +492,7 @@ def _build_skin_partition_compound(
         Triangle(v1=int(t[0]), v2=int(t[1]), v3=int(t[2])) for t in p.triangles.tolist()
     ]
     sp.has_bone_indices = True
-    sp.bone_indices = p.bone_indices.reshape(-1).astype(np.uint8, copy=False).tolist()
+    sp.bone_indices = p.bone_indices.astype(np.uint8, copy=False).tolist()
     sp.lod_level = 0
     sp.global_vb = False
     sp.triangles_copy = []
@@ -464,7 +515,7 @@ def _empty_bone_data() -> object:
     # Imported lazily so this module does not pull the structs symbol
     # into its public surface (the codegen-emitted ``BoneData`` shadows
     # the bridge's :class:`nifblend.bridge.armature_in.BoneData`).
-    from nifblend.format.generated.structs import BoneData as NifBoneData
+    from ..format.generated.structs import BoneData as NifBoneData
 
     bd = NifBoneData()
     bd.skin_transform = _identity_transform()
@@ -472,7 +523,72 @@ def _empty_bone_data() -> object:
     return bd
 
 
+def _bone_bounding_sphere(positions: npt.NDArray[np.float64], transform: NiTransform) -> NiBound:
+    """Enclose the box from serialized TRS fields, accounting for float32 bound rounding."""
+    rotation = transform.rotation
+    translation = transform.translation
+    coefficients = np.array(
+        [
+            rotation.m11,
+            rotation.m12,
+            rotation.m13,
+            rotation.m21,
+            rotation.m22,
+            rotation.m23,
+            rotation.m31,
+            rotation.m32,
+            rotation.m33,
+            translation.x,
+            translation.y,
+            translation.z,
+            transform.scale,
+        ],
+        dtype=np.float64,
+    )
+    maximum = float(np.finfo(np.float32).max)
+    if not np.isfinite(coefficients).all() or np.any(np.abs(coefficients) > maximum):
+        raise ValueError("Bone bounds require a finite float32 bind transform")
+    stored = coefficients.astype(np.float32).astype(np.float64)
+    with np.errstate(over="ignore", invalid="ignore"):
+        bone_positions = (positions @ stored[:9].reshape(3, 3).T) * stored[12] + stored[9:12]
+    if not np.isfinite(bone_positions).all():
+        raise ValueError("Bone bounds must be finite and representable as float32")
+    lower = bone_positions.min(axis=0)
+    upper = bone_positions.max(axis=0)
+    midpoint = lower / 2 + upper / 2
+    if np.any(np.abs(midpoint) > maximum):
+        raise ValueError("Bone bounds must be finite and representable as float32")
+    center = midpoint.astype(np.float32)
+    extent = np.maximum(np.abs(lower - center), np.abs(upper - center))
+    radius = math.hypot(*extent)
+    if not math.isfinite(radius) or radius > maximum:
+        raise ValueError("Bone bounds must be finite and representable as float32")
+    stored_radius = np.float32(radius)
+    if float(stored_radius) < radius:
+        stored_radius = np.nextafter(stored_radius, np.float32(np.inf))
+    return NiBound(center=Vector3(*map(float, center)), radius=float(stored_radius))
+
+
 # ---- bone-hierarchy builder (Phase 5 step 15) -----------------------------
+
+
+def matrix_to_nif_transform(matrix: npt.ArrayLike) -> NiTransform:
+    """Encode a finite affine bind transform with rotation and positive uniform scale."""
+    matrix = np.asarray(matrix, dtype=np.float64)
+    if matrix.shape != (4, 4) or not np.isfinite(matrix).all():
+        raise ValueError("Bind transform must be a finite 4x4 matrix")
+    if not np.allclose(matrix[3], [0, 0, 0, 1], atol=1e-7, rtol=0):
+        raise ValueError("Bind transform must be affine")
+    basis = matrix[:3, :3]
+    scale_squared = float(np.sum(basis * basis) / 3)
+    if (
+        scale_squared <= 1e-16
+        or np.linalg.det(basis) <= 0
+        or not np.allclose(basis.T @ basis / scale_squared, np.eye(3), atol=1e-5, rtol=0)
+    ):
+        raise ValueError("Bind transform requires positive uniform scale without shear")
+    translation, rotation, scale = matrix_to_translation_rotation_scale(matrix)
+    return NiTransform(translation=translation, rotation=rotation, scale=scale)
 
 
 def matrix_to_translation_rotation_scale(
@@ -534,15 +650,15 @@ def build_ninode_tree(armature_obj: Any) -> list[BuiltBoneNode]:
     from its ``nifblend.bind_matrix`` PropertyGroup
     (:func:`nifblend.bridge.armature_props.read_bind_matrix_from_props`);
     bones that were never stamped (e.g. an armature authored from scratch
-    in Blender rather than round-tripped through NifBlend) fall back to an
-    identity local transform rather than erroring.
+    in Blender) use their armature-space rest matrices, converted to parent-local
+    transforms. Minimal callers without either matrix retain identity fallback.
 
     Returns a flat, parent-before-child ordered list so a single forward
     pass materialises correctly (every bone's parent has already been
     built when its turn comes) -- the same invariant
     :class:`nifblend.bridge.armature_in.ArmatureData.bones` documents.
     """
-    from nifblend.bridge.armature_props import read_bind_matrix_from_props
+    from .armature_props import read_bind_matrix_from_props
 
     bones = list(getattr(armature_obj.data, "bones", ()) or ())
     roots = [b for b in bones if getattr(b, "parent", None) is None]
@@ -553,7 +669,13 @@ def build_ninode_tree(armature_obj: Any) -> list[BuiltBoneNode]:
     def _visit(bone: Any, parent_index: int) -> None:
         matrix = read_bind_matrix_from_props(bone)
         if matrix is None:
-            matrix = np.eye(4, dtype=np.float32)
+            matrix = np.asarray(getattr(bone, "matrix_local", np.eye(4)), dtype=np.float64)
+            parent = getattr(bone, "parent", None)
+            if parent is not None and hasattr(bone, "matrix_local"):
+                parent_matrix = np.asarray(
+                    getattr(parent, "matrix_local", np.eye(4)), dtype=np.float64
+                )
+                matrix = np.linalg.solve(parent_matrix, matrix)
         translation, rotation, scale = matrix_to_translation_rotation_scale(matrix)
 
         node = NiNode()

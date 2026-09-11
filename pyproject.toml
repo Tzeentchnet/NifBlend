@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "nifblend"
-version = "0.1.0"
+version = "0.3.0"
 description = "Fast NIF/KF import/export for Bethesda game modding (Blender 5.0+ extension)"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -33,9 +33,9 @@ dev = [
 ]
 
 [project.urls]
-Repository = "https://github.com/kennpet/NifBlend"
-Changelog = "https://github.com/kennpet/NifBlend/blob/main/docs/CHANGELOG.md"
-Roadmap = "https://github.com/kennpet/NifBlend/blob/main/docs/ROADMAP.md"
+Repository = "https://github.com/Tzeentchnet/NifBlend"
+Changelog = "https://github.com/Tzeentchnet/NifBlend/blob/master/docs/CHANGELOG.md"
+Roadmap = "https://github.com/Tzeentchnet/NifBlend/blob/master/docs/ROADMAP.md"
 
 [tool.hatch.build.targets.wheel]
 packages = ["nifblend"]

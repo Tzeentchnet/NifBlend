@@ -42,7 +42,7 @@ from typing import Any
 
 import bpy
 
-from nifblend.format.generated.structs import BodyPartList
+from ..format.generated.structs import BodyPartList
 
 __all__ = [
     "PROP_ATTR",

@@ -25,11 +25,12 @@ is what we want for headless tests and missing-asset modder workflows.
 
 from __future__ import annotations
 
+from array import array
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from nifblend.format.generated.blocks import (
+from ..format.generated.blocks import (
     BSEffectShaderProperty,
     BSLightingShaderProperty,
     BSShaderPPLightingProperty,
@@ -39,7 +40,7 @@ from nifblend.format.generated.blocks import (
     NiSourceTexture,
     NiTexturingProperty,
 )
-from nifblend.io.block_table import BlockTable
+from ..io.block_table import BlockTable
 
 __all__ = [
     "CLASSIC_TEXTURE_SLOT_NAMES",
@@ -168,6 +169,7 @@ class MaterialData:
     texturing_apply_mode: int = 2  # APPLY_MODULATE — Morrowind default
     texturing_flags: int = 0  # raw u16 NiTexturingProperty.flags
     texture_count: int = 7  # NiTexturingProperty.texture_count classic default
+    starfield_extras: dict[str, Any] = field(default_factory=dict)
 
 
 # ---- decoders -------------------------------------------------------------
@@ -367,7 +369,6 @@ def niclassic_to_material_data(
     data = MaterialData(name=resolved_name, origin="NiMaterialProperty")
 
     if material is not None:
-        data.shader_type = int(material.shader_type)
         if material.ambient_color is not None:
             data.ambient_color = (
                 float(material.ambient_color.r),
@@ -497,6 +498,29 @@ def material_data_to_blender(
     _hook_texture(bpy, tree, bsdf, data, "diffuse", "Base Color", resolve_texture, y=300)
     _hook_normal_map(bpy, tree, bsdf, data, resolve_texture, y=0)
     _hook_texture(bpy, tree, bsdf, data, "glow", "Emission Color", resolve_texture, y=-300)
+    if data.origin == "StarfieldMaterial":
+        _hook_texture(
+            bpy,
+            tree,
+            bsdf,
+            data,
+            "roughness",
+            "Roughness",
+            resolve_texture,
+            y=-600,
+            non_color=True,
+        )
+        _hook_texture(
+            bpy,
+            tree,
+            bsdf,
+            data,
+            "metallic",
+            "Metallic",
+            resolve_texture,
+            y=-900,
+            non_color=True,
+        )
 
     # Alpha-property routing. Blender's blend modes map cleanly onto NIF semantics.
     if data.alpha_blend:
@@ -705,6 +729,7 @@ def _hook_texture(
     resolve_texture: Callable[[str], str | None] | None,
     *,
     y: float,
+    non_color: bool = False,
 ) -> None:
     """Wire an Image Texture node into a Principled BSDF input if the slot is set."""
     path = data.textures.get(slot)
@@ -713,7 +738,7 @@ def _hook_texture(
     target_input = bsdf.inputs.get(bsdf_input)
     if target_input is None:
         return
-    image = _make_image(bpy, path, resolve_texture)
+    image = _make_image(bpy, path, resolve_texture, non_color=non_color)
     node = tree.nodes.new("ShaderNodeTexImage")
     node.location = (-300, y)
     node.image = image
@@ -735,9 +760,13 @@ def _hook_normal_map(
     target_input = bsdf.inputs.get("Normal")
     if target_input is None:
         return
-    image = _make_image(bpy, path, resolve_texture)
-    if hasattr(image, "colorspace_settings"):
-        image.colorspace_settings.name = "Non-Color"
+    image = None
+    if data.origin == "StarfieldMaterial" and "Objects" in data.starfield_extras and resolve_texture:
+        from .games.starfield_textures import load_signed_normal
+
+        image = load_signed_normal(resolve_texture(path), bpy=bpy)
+    if image is None:
+        image = _make_image(bpy, path, resolve_texture, non_color=True)
     tex = tree.nodes.new("ShaderNodeTexImage")
     tex.location = (-500, y)
     tex.image = image
@@ -747,26 +776,50 @@ def _hook_normal_map(
     tree.links.new(nm.outputs["Normal"], target_input)
 
 
+def _non_color_image(image: Any, *, copy_image: bool) -> Any:
+    """Keep shared color images and their edited buffers intact during conversion."""
+    if not hasattr(image, "colorspace_settings") or image.colorspace_settings.name == "Non-Color":
+        return image
+    pixels = None
+    if copy_image:
+        if image.is_dirty and image.has_data:
+            pixels = array("f", [0.0]) * len(image.pixels)
+            image.pixels.foreach_get(pixels)
+        image = image.copy()
+    image.colorspace_settings.name = "Non-Color"
+    if pixels is not None:
+        image.pixels.foreach_set(pixels)
+    return image
+
+
 def _make_image(
     bpy: Any,
     nif_path: str,
     resolve_texture: Callable[[str], str | None] | None,
+    *,
+    non_color: bool = False,
 ) -> Any:
     """Create or fetch a ``bpy.types.Image`` for the given NIF-relative path."""
     images = bpy.data.images
     existing = images.get(nif_path)
     if existing is not None:
-        return existing
+        return _non_color_image(existing, copy_image=True) if non_color else existing
     abs_path: str | None = None
     if resolve_texture is not None:
         abs_path = resolve_texture(nif_path)
     if abs_path:
         # `load` mirrors `bpy.data.images.load`; we set check_existing so a
         # second material referencing the same texture re-uses the image.
+        previous_images = set(images) if non_color else set()
         try:
-            return images.load(abs_path, check_existing=True)
+            image = images.load(str(abs_path), check_existing=True)
         except (RuntimeError, OSError):
             pass
+        else:
+            return (
+                _non_color_image(image, copy_image=image in previous_images) if non_color else image
+            )
     # Fall back to a placeholder image whose name == the NIF path so the
     # user can later bind it manually.
-    return images.new(name=nif_path, width=1, height=1)
+    image = images.new(name=nif_path, width=1, height=1)
+    return _non_color_image(image, copy_image=False) if non_color else image

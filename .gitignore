@@ -38,3 +38,6 @@ Thumbs.db
 .coverage
 htmlcov/
 coverage.xml
+
+# Local development notes and historical assessments
+/docs/dev/

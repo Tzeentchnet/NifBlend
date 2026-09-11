@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "nifblend"
-version = "0.1.0"
+version = "0.3.0"
 name = "NifBlend"
 tagline = "Fast NIF/KF import/export for Bethesda game modding"
 maintainer = "NifBlend contributors"

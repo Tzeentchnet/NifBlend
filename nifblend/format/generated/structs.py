@@ -11,8 +11,8 @@ from typing import IO, Any
 import numpy as np
 import numpy.typing as npt
 
-from nifblend.format.base import Compound, ReadContext
-from nifblend.format.primitives import (
+from ..base import Compound, ReadContext
+from ..primitives import (
     read_array_f32,
     read_array_u16,
     read_array_u32,
@@ -48,11 +48,12 @@ from nifblend.format.primitives import (
     write_vec2_array,
     write_vec3_array,
 )
-from nifblend.format.versions import pack_version
+from ..versions import pack_version
 
-__all__ = ['AVObject', 'BSGeometryPerSegmentSharedData', 'BSGeometrySegmentData', 'BSGeometrySegmentSharedData', 'BSGeometrySubSegment', 'BSMesh', 'BSMeshArray', 'BSSPLuminanceParams', 'BSSPTranslucencyParams', 'BSSPWetnessParams', 'BSSkinBoneTrans', 'BSStreamHeader', 'BSTextureArray', 'BSVertexData', 'BSVertexDataSSE', 'BodyPartList', 'BoneData', 'BoneVertData', 'BoundingVolume', 'BoxBV', 'ByteArray', 'ByteColor3', 'ByteColor4', 'ByteVector3', 'CapsuleBV', 'Color3', 'Color4', 'ControlledBlock', 'ExportString', 'FilePath', 'Footer', 'FormatPrefs', 'HalfSpaceBV', 'HalfTexCoord', 'HalfVector3', 'Header', 'InterpBlendItem', 'Key', 'KeyGroup', 'LODRange', 'LegacyExtraData', 'MatchGroup', 'MaterialData', 'Matrix22', 'Matrix33', 'NiBound', 'NiBoundAABB', 'NiPlane', 'NiQuatTransform', 'NiTransform', 'PixelFormatComponent', 'QuatKey', 'Quaternion', 'ShaderTexDesc', 'SizedString', 'SizedString16', 'SkinPartition', 'StringPalette', 'TBC', 'TexCoord', 'TexDesc', 'Triangle', 'UnionBV', 'Vector3', 'Vector4', 'string']
-from .bitfields import AlphaFlags, BSGeometryDataFlags, BSVertexDesc, NiGeometryDataFlags, TexturingFlags, TexturingMapFlags, TimeControllerFlags
-from .enums import AccumFlags, AlphaFormat, AlphaFunction, AnimNoteType, AnimType, ApplyMode, BSDismemberBodyPartType, BSLightingShaderType, BSPartFlag, BSShaderCRC32, BSShaderFlags, BSShaderFlags2, BSShaderType, BSShaderType155, BillboardMode, BoundVolumeType, ConsistencyType, CycleType, EndianType, Fallout4ShaderPropertyFlags1, Fallout4ShaderPropertyFlags2, ImageType, InterpBlendFlags, KeyType, MipMapFormat, NiNBTMethod, NiSwitchFlags, PixelComponent, PixelFormat, PixelLayout, PixelRepresentation, PixelTiling, ShadeFlags, SkyrimShaderPropertyFlags1, SkyrimShaderPropertyFlags2, TestFunction, TexClampMode, TexFilterMode, TransformMethod, VertexAttribute
+__all__ = ['AVObject', 'BSConnectPoint', 'BSGeometryPerSegmentSharedData', 'BSGeometrySegmentData', 'BSGeometrySegmentSharedData', 'BSGeometrySubSegment', 'BSMesh', 'BSMeshArray', 'BSSPLuminanceParams', 'BSSPTranslucencyParams', 'BSSPWetnessParams', 'BSSkinBoneTrans', 'BSStreamHeader', 'BSTextureArray', 'BSVertexData', 'BSVertexDataSSE', 'BodyPartList', 'BoneData', 'BoneVertData', 'BoundingVolume', 'BoxBV', 'ByteArray', 'ByteColor3', 'ByteColor4', 'ByteVector3', 'CapsuleBV', 'Color3', 'Color4', 'ControlledBlock', 'ExportString', 'FilePath', 'Footer', 'FormatPrefs', 'HalfSpaceBV', 'HalfTexCoord', 'HalfVector3', 'HavokFilter', 'HavokMaterial', 'Header', 'InterpBlendItem', 'Key', 'KeyGroup', 'LODRange', 'LegacyExtraData', 'MatchGroup', 'MaterialData', 'Matrix22', 'Matrix33', 'NiBound', 'NiBoundAABB', 'NiParticleInfo', 'NiPlane', 'NiQuatTransform', 'NiTransform', 'PixelFormatComponent', 'QuatKey', 'Quaternion', 'ShaderTexDesc', 'SizedString', 'SizedString16', 'SkinPartition', 'StringPalette', 'TBC', 'TexCoord', 'TexDesc', 'Triangle', 'UnionBV', 'UshortVector3', 'Vector3', 'Vector4', 'bhkBallAndSocketConstraintCInfo', 'bhkCMSBigTri', 'bhkCMSChunk', 'bhkConstraintCInfo', 'bhkConstraintChainCInfo', 'bhkEntityCInfo', 'bhkMeshMaterial', 'bhkQsTransform', 'bhkRigidBodyCInfo2010', 'bhkRigidBodyCInfo2014', 'bhkRigidBodyCInfo550_660', 'bhkWorldObjCInfoProperty', 'bhkWorldObjectCInfo', 'hkAabb', 'hkMatrix3', 'hkQuaternion', 'hkpMoppCode', 'string']
+from ..starfield_mesh import StarfieldMeshData, read_starfield_mesh, write_starfield_mesh
+from .bitfields import AlphaFlags, BSGeometryDataFlags, BSVertexDesc, CollisionFilterFlags, NiGeometryDataFlags, TexturingFlags, TexturingMapFlags, TimeControllerFlags, bhkWeldInfo
+from .enums import AccumFlags, AlphaFormat, AlphaFunction, AnimNoteType, AnimType, ApplyMode, AspectFlags, BSCPCullingType, BSDismemberBodyPartType, BSLightingShaderType, BSPartFlag, BSShaderCRC32, BSShaderFlags, BSShaderFlags2, BSShaderType, BSShaderType155, BSValueNodeFlags, BillboardMode, BipedPart, BoundVolumeType, BroadPhaseType, ConsistencyType, ConstraintPriority, CycleType, DecayType, EffectShaderControlledColor, EffectShaderControlledVariable, EndianType, Fallout3HavokMaterial, Fallout3Layer, Fallout4ShaderPropertyFlags1, Fallout4ShaderPropertyFlags2, ForceType, ImageType, InterpBlendFlags, KeyType, LightingShaderControlledFloat, MipMapFormat, NiNBTMethod, NiPSysModifierOrder, NiSwitchFlags, OblivionHavokMaterial, OblivionLayer, PixelComponent, PixelFormat, PixelLayout, PixelRepresentation, PixelTiling, ShadeFlags, SkyrimHavokMaterial, SkyrimLayer, SkyrimShaderPropertyFlags1, SkyrimShaderPropertyFlags2, SpecularFlags, SymmetryType, TestFunction, TexClampMode, TexFilterMode, TransformMethod, VertexAttribute, bhkCMSMatType, bhkCOFlags, hkDeactivatorType, hkMoppCodeBuildType, hkMotionType, hkQualityType, hkResponseType, hkSolverDeactivation, hkWeldingType
 
 
 @dataclass(slots=True)
@@ -72,6 +73,32 @@ class AVObject(Compound):
     def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
         self.name.write(stream, ctx)
         write_i32(stream, self.av_object)
+
+
+@dataclass(slots=True)
+class BSConnectPoint(Compound):
+    parent: SizedString | None = None
+    name: SizedString | None = None
+    rotation: Quaternion | None = None
+    translation: Vector3 | None = None
+    scale: float = 0.0
+
+    @classmethod
+    def read(cls, stream: IO[bytes], ctx: ReadContext) -> BSConnectPoint:
+        self = cls()
+        self.parent = SizedString.read(stream, ctx)
+        self.name = SizedString.read(stream, ctx)
+        self.rotation = Quaternion.read(stream, ctx)
+        self.translation = Vector3.read(stream, ctx)
+        self.scale = read_f32(stream)
+        return self
+
+    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
+        self.parent.write(stream, ctx)
+        self.name.write(stream, ctx)
+        self.rotation.write(stream, ctx)
+        self.translation.write(stream, ctx)
+        write_f32(stream, self.scale)
 
 
 @dataclass(slots=True)
@@ -195,6 +222,7 @@ class BSMesh(Compound):
     num_verts: int = 0
     flags: int = 0
     mesh_path: SizedString | None = None
+    mesh_data: StarfieldMeshData | None = None
 
     @classmethod
     def read(cls, stream: IO[bytes], ctx: ReadContext) -> BSMesh:
@@ -202,14 +230,24 @@ class BSMesh(Compound):
         self.indices_size = read_u32(stream)
         self.num_verts = read_u32(stream)
         self.flags = read_u32(stream)
-        self.mesh_path = SizedString.read(stream, ctx)
+        if ctx.arg == 0:
+            self.mesh_path = SizedString.read(stream, ctx)
+        if ctx.arg:
+            self.mesh_data = read_starfield_mesh(stream)
+            if self.num_verts != len(self.mesh_data.positions) or self.indices_size != self.mesh_data.triangles.size:
+                raise ValueError('Embedded mesh counts disagree with BSMesh header')
         return self
 
     def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
+        if ctx.arg and (self.mesh_data is None or self.num_verts != len(self.mesh_data.positions) or self.indices_size != self.mesh_data.triangles.size):
+            raise ValueError('Missing embedded mesh or inconsistent BSMesh counts')
         write_u32(stream, self.indices_size)
         write_u32(stream, self.num_verts)
         write_u32(stream, self.flags)
-        self.mesh_path.write(stream, ctx)
+        if ctx.arg == 0:
+            self.mesh_path.write(stream, ctx)
+        if ctx.arg:
+            write_starfield_mesh(stream, self.mesh_data)
 
 
 @dataclass(slots=True)
@@ -222,13 +260,21 @@ class BSMeshArray(Compound):
         self = cls()
         self.has_mesh = read_u8(stream)
         if self.has_mesh == 1:
-            self.mesh = BSMesh.read(stream, ctx)
+            ctx.push_arg(ctx.arg & 512)
+            try:
+                self.mesh = BSMesh.read(stream, ctx)
+            finally:
+                ctx.pop_arg()
         return self
 
     def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
         write_u8(stream, self.has_mesh)
         if self.has_mesh == 1:
-            self.mesh.write(stream, ctx)
+            ctx.push_arg(ctx.arg & 512)
+            try:
+                self.mesh.write(stream, ctx)
+            finally:
+                ctx.pop_arg()
 
 
 @dataclass(slots=True)
@@ -268,16 +314,16 @@ class BSSPTranslucencyParams(Compound):
         self.subsurface_color = Color3.read(stream, ctx)
         self.transmissive_scale = read_f32(stream)
         self.turbulence = read_f32(stream)
-        self.thick_object = read_bool(stream)
-        self.mix_albedo = read_bool(stream)
+        self.thick_object = read_bool(stream, version=ctx.version)
+        self.mix_albedo = read_bool(stream, version=ctx.version)
         return self
 
     def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
         self.subsurface_color.write(stream, ctx)
         write_f32(stream, self.transmissive_scale)
         write_f32(stream, self.turbulence)
-        write_bool(stream, self.thick_object)
-        write_bool(stream, self.mix_albedo)
+        write_bool(stream, self.thick_object, version=ctx.version)
+        write_bool(stream, self.mix_albedo, version=ctx.version)
 
 
 @dataclass(slots=True)
@@ -1133,6 +1179,73 @@ class HalfVector3(Compound):
 
 
 @dataclass(slots=True)
+class HavokFilter(Compound):
+    """Bethesda Havok. Collision filter info representing Layer, Flags, Part Number, and Group all combined into one uint."""
+
+    layer: int = 0
+    layer: int = 0
+    layer: int = 0
+    flags: CollisionFilterFlags | None = field(default_factory=CollisionFilterFlags)
+    group: int = 0
+
+    @classmethod
+    def read(cls, stream: IO[bytes], ctx: ReadContext) -> HavokFilter:
+        self = cls()
+        if (ctx.version <= pack_version(20, 0, 0, 5)) and (ctx.bs_version < 16):
+            self.layer = read_u8(stream)
+        if (ctx.version == pack_version(20, 2, 0, 7)) and (ctx.bs_version <= 34):
+            self.layer = read_u8(stream)
+        if (ctx.version == pack_version(20, 2, 0, 7)) and (ctx.bs_version > 34):
+            self.layer = read_u8(stream)
+        self.flags = CollisionFilterFlags.read(stream, ctx)
+        self.group = read_u16(stream)
+        return self
+
+    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
+        if (ctx.version <= pack_version(20, 0, 0, 5)) and (ctx.bs_version < 16):
+            write_u8(stream, self.layer)
+        if (ctx.version == pack_version(20, 2, 0, 7)) and (ctx.bs_version <= 34):
+            write_u8(stream, self.layer)
+        if (ctx.version == pack_version(20, 2, 0, 7)) and (ctx.bs_version > 34):
+            write_u8(stream, self.layer)
+        self.flags.write(stream, ctx)
+        write_u16(stream, self.group)
+
+
+@dataclass(slots=True)
+class HavokMaterial(Compound):
+    """Bethesda Havok. Material wrapper for varying material enums by game."""
+
+    unknown_int: int = 0
+    material: int = 0
+    material: int = 0
+    material: int = 0
+
+    @classmethod
+    def read(cls, stream: IO[bytes], ctx: ReadContext) -> HavokMaterial:
+        self = cls()
+        if ctx.version <= pack_version(10, 0, 1, 2):
+            self.unknown_int = read_u32(stream)
+        if (ctx.version <= pack_version(20, 0, 0, 5)) and (ctx.bs_version < 16):
+            self.material = read_u32(stream)
+        if (ctx.version == pack_version(20, 2, 0, 7)) and (ctx.bs_version <= 34):
+            self.material = read_u32(stream)
+        if (ctx.version == pack_version(20, 2, 0, 7)) and (ctx.bs_version > 34):
+            self.material = read_u32(stream)
+        return self
+
+    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
+        if ctx.version <= pack_version(10, 0, 1, 2):
+            write_u32(stream, self.unknown_int)
+        if (ctx.version <= pack_version(20, 0, 0, 5)) and (ctx.bs_version < 16):
+            write_u32(stream, self.material)
+        if (ctx.version == pack_version(20, 2, 0, 7)) and (ctx.bs_version <= 34):
+            write_u32(stream, self.material)
+        if (ctx.version == pack_version(20, 2, 0, 7)) and (ctx.bs_version > 34):
+            write_u32(stream, self.material)
+
+
+@dataclass(slots=True)
 class Header(Compound):
     """The NIF file header."""
 
@@ -1467,7 +1580,7 @@ class LegacyExtraData(Compound):
     @classmethod
     def read(cls, stream: IO[bytes], ctx: ReadContext) -> LegacyExtraData:
         self = cls()
-        self.has_extra_data = read_bool(stream)
+        self.has_extra_data = read_bool(stream, version=ctx.version)
         if self.has_extra_data:
             self.extra_prop_name = SizedString.read(stream, ctx)
         if self.has_extra_data:
@@ -1478,7 +1591,7 @@ class LegacyExtraData(Compound):
         return self
 
     def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
-        write_bool(stream, self.has_extra_data)
+        write_bool(stream, self.has_extra_data, version=ctx.version)
         if self.has_extra_data:
             self.extra_prop_name.write(stream, ctx)
         if self.has_extra_data:
@@ -1524,7 +1637,7 @@ class MaterialData(Compound):
     def read(cls, stream: IO[bytes], ctx: ReadContext) -> MaterialData:
         self = cls()
         if (ctx.version >= pack_version(10, 0, 1, 0)) and (ctx.version <= pack_version(20, 1, 0, 3)):
-            self.has_shader = read_bool(stream)
+            self.has_shader = read_bool(stream, version=ctx.version)
         if (ctx.version >= pack_version(10, 0, 1, 0)) and (ctx.version <= pack_version(20, 1, 0, 3)) and (self.has_shader):
             self.shader_name = string.read(stream, ctx)
         if (ctx.version >= pack_version(10, 0, 1, 0)) and (ctx.version <= pack_version(20, 1, 0, 3)) and (self.has_shader):
@@ -1542,12 +1655,12 @@ class MaterialData(Compound):
         if (ctx.version >= pack_version(10, 3, 0, 1)) and (ctx.version <= pack_version(10, 4, 0, 1)):
             self.worldshift_unknown = read_i32(stream)
         if ctx.version >= pack_version(20, 2, 0, 7):
-            self.material_needs_update = read_bool(stream)
+            self.material_needs_update = read_bool(stream, version=ctx.version)
         return self
 
     def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
         if (ctx.version >= pack_version(10, 0, 1, 0)) and (ctx.version <= pack_version(20, 1, 0, 3)):
-            write_bool(stream, self.has_shader)
+            write_bool(stream, self.has_shader, version=ctx.version)
         if (ctx.version >= pack_version(10, 0, 1, 0)) and (ctx.version <= pack_version(20, 1, 0, 3)) and (self.has_shader):
             self.shader_name.write(stream, ctx)
         if (ctx.version >= pack_version(10, 0, 1, 0)) and (ctx.version <= pack_version(20, 1, 0, 3)) and (self.has_shader):
@@ -1567,7 +1680,7 @@ class MaterialData(Compound):
         if (ctx.version >= pack_version(10, 3, 0, 1)) and (ctx.version <= pack_version(10, 4, 0, 1)):
             write_i32(stream, self.worldshift_unknown)
         if ctx.version >= pack_version(20, 2, 0, 7):
-            write_bool(stream, self.material_needs_update)
+            write_bool(stream, self.material_needs_update, version=ctx.version)
 
 
 @dataclass(slots=True)
@@ -1597,7 +1710,7 @@ class Matrix22(Compound):
 
 @dataclass(slots=True)
 class Matrix33(Compound):
-    """A 3x3 rotation matrix; M^T M=identity, det(M)=1.    Stored in OpenGL column-major format."""
+    """A 3x3 rotation matrix with row-major wire values; constructor order follows the schema."""
 
     m11: float = 0.0
     m21: float = 0.0
@@ -1613,25 +1726,25 @@ class Matrix33(Compound):
     def read(cls, stream: IO[bytes], ctx: ReadContext) -> Matrix33:
         self = cls()
         self.m11 = read_f32(stream)
-        self.m21 = read_f32(stream)
-        self.m31 = read_f32(stream)
         self.m12 = read_f32(stream)
-        self.m22 = read_f32(stream)
-        self.m32 = read_f32(stream)
         self.m13 = read_f32(stream)
+        self.m21 = read_f32(stream)
+        self.m22 = read_f32(stream)
         self.m23 = read_f32(stream)
+        self.m31 = read_f32(stream)
+        self.m32 = read_f32(stream)
         self.m33 = read_f32(stream)
         return self
 
     def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
         write_f32(stream, self.m11)
-        write_f32(stream, self.m21)
-        write_f32(stream, self.m31)
         write_f32(stream, self.m12)
-        write_f32(stream, self.m22)
-        write_f32(stream, self.m32)
         write_f32(stream, self.m13)
+        write_f32(stream, self.m21)
+        write_f32(stream, self.m22)
         write_f32(stream, self.m23)
+        write_f32(stream, self.m31)
+        write_f32(stream, self.m32)
         write_f32(stream, self.m33)
 
 
@@ -1680,6 +1793,43 @@ class NiBoundAABB(Compound):
 
 
 @dataclass(slots=True)
+class NiParticleInfo(Compound):
+    """Called NiPerParticleData in NiOldParticles.
+        Holds the state of a particle at the time the system was saved."""
+
+    velocity: Vector3 | None = None
+    rotation_axis: Vector3 | None = None
+    age: float = 0.0
+    life_span: float = 0.0
+    last_update: float = 0.0
+    spawn_generation: int = 0
+    code: int = 0
+
+    @classmethod
+    def read(cls, stream: IO[bytes], ctx: ReadContext) -> NiParticleInfo:
+        self = cls()
+        self.velocity = Vector3.read(stream, ctx)
+        if ctx.version <= pack_version(10, 4, 0, 1):
+            self.rotation_axis = Vector3.read(stream, ctx)
+        self.age = read_f32(stream)
+        self.life_span = read_f32(stream)
+        self.last_update = read_f32(stream)
+        self.spawn_generation = read_u16(stream)
+        self.code = read_u16(stream)
+        return self
+
+    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
+        self.velocity.write(stream, ctx)
+        if ctx.version <= pack_version(10, 4, 0, 1):
+            self.rotation_axis.write(stream, ctx)
+        write_f32(stream, self.age)
+        write_f32(stream, self.life_span)
+        write_f32(stream, self.last_update)
+        write_u16(stream, self.spawn_generation)
+        write_u16(stream, self.code)
+
+
+@dataclass(slots=True)
 class NiPlane(Compound):
     """A plane."""
 
@@ -1712,7 +1862,7 @@ class NiQuatTransform(Compound):
         self.rotation = Quaternion.read(stream, ctx)
         self.scale = read_f32(stream)
         if ctx.version <= pack_version(10, 1, 0, 109):
-            self.trs_valid = [read_bool(stream) for _ in range(3)]
+            self.trs_valid = [read_bool(stream, version=ctx.version) for _ in range(3)]
         return self
 
     def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
@@ -1721,7 +1871,7 @@ class NiQuatTransform(Compound):
         write_f32(stream, self.scale)
         if ctx.version <= pack_version(10, 1, 0, 109):
             for __v in self.trs_valid:
-                write_bool(stream, __v)
+                write_bool(stream, __v, version=ctx.version)
 
 
 @dataclass(slots=True)
@@ -1757,14 +1907,14 @@ class PixelFormatComponent(Compound):
         self.type = read_u32(stream)
         self.convention = read_u32(stream)
         self.bits_per_channel = read_u8(stream)
-        self.is_signed = read_bool(stream)
+        self.is_signed = read_bool(stream, version=ctx.version)
         return self
 
     def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
         write_u32(stream, self.type)
         write_u32(stream, self.convention)
         write_u8(stream, self.bits_per_channel)
-        write_bool(stream, self.is_signed)
+        write_bool(stream, self.is_signed, version=ctx.version)
 
 
 @dataclass(slots=True)
@@ -1866,7 +2016,7 @@ class ShaderTexDesc(Compound):
     @classmethod
     def read(cls, stream: IO[bytes], ctx: ReadContext) -> ShaderTexDesc:
         self = cls()
-        self.has_map = read_bool(stream)
+        self.has_map = read_bool(stream, version=ctx.version)
         if self.has_map:
             self.map = TexDesc.read(stream, ctx)
         if self.has_map:
@@ -1874,7 +2024,7 @@ class ShaderTexDesc(Compound):
         return self
 
     def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
-        write_bool(stream, self.has_map)
+        write_bool(stream, self.has_map, version=ctx.version)
         if self.has_map:
             self.map.write(stream, ctx)
         if self.has_map:
@@ -1960,20 +2110,20 @@ class SkinPartition(Compound):
         self.num_weights_per_vertex = read_u16(stream)
         self.bones = read_array_u16(stream, int(self.num_bones))
         if ctx.version >= pack_version(10, 1, 0, 0):
-            self.has_vertex_map = read_bool(stream)
+            self.has_vertex_map = read_bool(stream, version=ctx.version)
         if ctx.version <= pack_version(10, 0, 1, 2):
             self.vertex_map = read_array_u16(stream, int(self.num_vertices))
         if (ctx.version >= pack_version(10, 1, 0, 0)) and (self.has_vertex_map):
             self.vertex_map = read_array_u16(stream, int(self.num_vertices))
         if ctx.version >= pack_version(10, 1, 0, 0):
-            self.has_vertex_weights = read_bool(stream)
+            self.has_vertex_weights = read_bool(stream, version=ctx.version)
         if ctx.version <= pack_version(10, 0, 1, 2):
             self.vertex_weights = [read_array_f32(stream, int(self.num_weights_per_vertex)) for _ in range(int(self.num_vertices))]
         if (ctx.version >= pack_version(10, 1, 0, 0)) and (self.has_vertex_weights):
             self.vertex_weights = [read_array_f32(stream, int(self.num_weights_per_vertex)) for _ in range(int(self.num_vertices))]
         self.strip_lengths = read_array_u16(stream, int(self.num_strips))
         if ctx.version >= pack_version(10, 1, 0, 0):
-            self.has_faces = read_bool(stream)
+            self.has_faces = read_bool(stream, version=ctx.version)
         if (ctx.version <= pack_version(10, 0, 1, 2)) and (self.num_strips != 0):
             self.strips = [read_array_u16(stream, int(self.strip_lengths[__i])) for __i in range(int(self.num_strips))]
         if (ctx.version >= pack_version(10, 1, 0, 0)) and ((self.has_faces) and (self.num_strips != 0)):
@@ -1982,13 +2132,13 @@ class SkinPartition(Compound):
             self.triangles = [Triangle.read(stream, ctx) for _ in range(int(self.num_triangles))]
         if (ctx.version >= pack_version(10, 1, 0, 0)) and ((self.has_faces) and (self.num_strips == 0)):
             self.triangles = [Triangle.read(stream, ctx) for _ in range(int(self.num_triangles))]
-        self.has_bone_indices = read_bool(stream)
+        self.has_bone_indices = read_bool(stream, version=ctx.version)
         if self.has_bone_indices:
             self.bone_indices = [[read_u8(stream) for _ in range(int(self.num_weights_per_vertex))] for _ in range(int(self.num_vertices))]
         if (ctx.version >= pack_version(20, 2, 0, 7)) and (ctx.version <= pack_version(20, 2, 0, 7)) and ((ctx.bs_version > 34)):
             self.lod_level = read_u8(stream)
         if (ctx.version >= pack_version(20, 2, 0, 7)) and (ctx.version <= pack_version(20, 2, 0, 7)) and ((ctx.bs_version > 34)):
-            self.global_vb = read_bool(stream)
+            self.global_vb = read_bool(stream, version=ctx.version)
         if (ctx.version >= pack_version(20, 2, 0, 7)) and (ctx.version <= pack_version(20, 2, 0, 7)) and ((ctx.bs_version == 100)):
             self.vertex_desc = BSVertexDesc.read(stream, ctx)
         if (ctx.version >= pack_version(20, 2, 0, 7)) and (ctx.version <= pack_version(20, 2, 0, 7)) and ((ctx.bs_version == 100)):
@@ -2003,13 +2153,13 @@ class SkinPartition(Compound):
         write_u16(stream, self.num_weights_per_vertex)
         write_array_u16(stream, self.bones)
         if ctx.version >= pack_version(10, 1, 0, 0):
-            write_bool(stream, self.has_vertex_map)
+            write_bool(stream, self.has_vertex_map, version=ctx.version)
         if ctx.version <= pack_version(10, 0, 1, 2):
             write_array_u16(stream, self.vertex_map)
         if (ctx.version >= pack_version(10, 1, 0, 0)) and (self.has_vertex_map):
             write_array_u16(stream, self.vertex_map)
         if ctx.version >= pack_version(10, 1, 0, 0):
-            write_bool(stream, self.has_vertex_weights)
+            write_bool(stream, self.has_vertex_weights, version=ctx.version)
         if ctx.version <= pack_version(10, 0, 1, 2):
             for __row in self.vertex_weights:
                 write_array_f32(stream, __row)
@@ -2018,7 +2168,7 @@ class SkinPartition(Compound):
                 write_array_f32(stream, __row)
         write_array_u16(stream, self.strip_lengths)
         if ctx.version >= pack_version(10, 1, 0, 0):
-            write_bool(stream, self.has_faces)
+            write_bool(stream, self.has_faces, version=ctx.version)
         if (ctx.version <= pack_version(10, 0, 1, 2)) and (self.num_strips != 0):
             for __row in self.strips:
                 write_array_u16(stream, __row)
@@ -2031,7 +2181,7 @@ class SkinPartition(Compound):
         if (ctx.version >= pack_version(10, 1, 0, 0)) and ((self.has_faces) and (self.num_strips == 0)):
             for __v in self.triangles:
                 __v.write(stream, ctx)
-        write_bool(stream, self.has_bone_indices)
+        write_bool(stream, self.has_bone_indices, version=ctx.version)
         if self.has_bone_indices:
             for __row in self.bone_indices:
                 for __v in __row:
@@ -2039,7 +2189,7 @@ class SkinPartition(Compound):
         if (ctx.version >= pack_version(20, 2, 0, 7)) and (ctx.version <= pack_version(20, 2, 0, 7)) and ((ctx.bs_version > 34)):
             write_u8(stream, self.lod_level)
         if (ctx.version >= pack_version(20, 2, 0, 7)) and (ctx.version <= pack_version(20, 2, 0, 7)) and ((ctx.bs_version > 34)):
-            write_bool(stream, self.global_vb)
+            write_bool(stream, self.global_vb, version=ctx.version)
         if (ctx.version >= pack_version(20, 2, 0, 7)) and (ctx.version <= pack_version(20, 2, 0, 7)) and ((ctx.bs_version == 100)):
             self.vertex_desc.write(stream, ctx)
         if (ctx.version >= pack_version(20, 2, 0, 7)) and (ctx.version <= pack_version(20, 2, 0, 7)) and ((ctx.bs_version == 100)):
@@ -2049,7 +2199,7 @@ class SkinPartition(Compound):
 
 @dataclass(slots=True)
 class StringPalette(Compound):
-    """A list of \\0 terminated strings."""
+    """A list of \\\\0 terminated strings."""
 
     palette: SizedString | None = None
     length: int = 0
@@ -2152,7 +2302,7 @@ class TexDesc(Compound):
         if ctx.version <= pack_version(4, 1, 0, 12):
             self.unknown_short_1 = read_u16(stream)
         if ctx.version >= pack_version(10, 1, 0, 0):
-            self.has_texture_transform = read_bool(stream)
+            self.has_texture_transform = read_bool(stream, version=ctx.version)
         if (ctx.version >= pack_version(10, 1, 0, 0)) and (self.has_texture_transform):
             self.translation = TexCoord.read(stream, ctx)
         if (ctx.version >= pack_version(10, 1, 0, 0)) and (self.has_texture_transform):
@@ -2187,7 +2337,7 @@ class TexDesc(Compound):
         if ctx.version <= pack_version(4, 1, 0, 12):
             write_u16(stream, self.unknown_short_1)
         if ctx.version >= pack_version(10, 1, 0, 0):
-            write_bool(stream, self.has_texture_transform)
+            write_bool(stream, self.has_texture_transform, version=ctx.version)
         if (ctx.version >= pack_version(10, 1, 0, 0)) and (self.has_texture_transform):
             self.translation.write(stream, ctx)
         if (ctx.version >= pack_version(10, 1, 0, 0)) and (self.has_texture_transform):
@@ -2241,6 +2391,28 @@ class UnionBV(Compound):
 
 
 @dataclass(slots=True)
+class UshortVector3(Compound):
+    """A vector in 3D space (x,y,z)."""
+
+    x: int = 0
+    y: int = 0
+    z: int = 0
+
+    @classmethod
+    def read(cls, stream: IO[bytes], ctx: ReadContext) -> UshortVector3:
+        self = cls()
+        self.x = read_u16(stream)
+        self.y = read_u16(stream)
+        self.z = read_u16(stream)
+        return self
+
+    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
+        write_u16(stream, self.x)
+        write_u16(stream, self.y)
+        write_u16(stream, self.z)
+
+
+@dataclass(slots=True)
 class Vector3(Compound):
     """A vector in 3D space (x,y,z)."""
 
@@ -2285,6 +2457,714 @@ class Vector4(Compound):
         write_f32(stream, self.y)
         write_f32(stream, self.z)
         write_f32(stream, self.w)
+
+
+@dataclass(slots=True)
+class bhkBallAndSocketConstraintCInfo(Compound):
+    """Serialization data for bhkBallAndSocketConstraint.
+        Point-to-point constraint that attempts to keep the pivot point of two bodies in the same space."""
+
+    pivot_a: Vector4 | None = None
+    pivot_b: Vector4 | None = None
+
+    @classmethod
+    def read(cls, stream: IO[bytes], ctx: ReadContext) -> bhkBallAndSocketConstraintCInfo:
+        self = cls()
+        self.pivot_a = Vector4.read(stream, ctx)
+        self.pivot_b = Vector4.read(stream, ctx)
+        return self
+
+    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
+        self.pivot_a.write(stream, ctx)
+        self.pivot_b.write(stream, ctx)
+
+
+@dataclass(slots=True)
+class bhkCMSBigTri(Compound):
+    """Bethesda extension of hkpCompressedMeshShape::BigTriangle. Triangles that don't fit the maximum size."""
+
+    triangle: Triangle | None = None
+    material: int = 0
+    welding_info: bhkWeldInfo | None = field(default_factory=bhkWeldInfo)
+
+    @classmethod
+    def read(cls, stream: IO[bytes], ctx: ReadContext) -> bhkCMSBigTri:
+        self = cls()
+        self.triangle = Triangle.read(stream, ctx)
+        self.material = read_u32(stream)
+        self.welding_info = bhkWeldInfo.read(stream, ctx)
+        return self
+
+    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
+        self.triangle.write(stream, ctx)
+        write_u32(stream, self.material)
+        self.welding_info.write(stream, ctx)
+
+
+@dataclass(slots=True)
+class bhkCMSChunk(Compound):
+    """Bethesda extension of hkpCompressedMeshShape::Chunk. A compressed chunk of hkpCompressedMeshShape geometry."""
+
+    translation: Vector4 | None = None
+    material_index: int = 0
+    reference: int = 0
+    transform_index: int = 0
+    num_vertices: int = 0
+    vertices: list[UshortVector3 | None] = field(default_factory=list)
+    num_indices: int = 0
+    indices: npt.NDArray[Any] = field(default_factory=lambda: np.empty(0))
+    num_strips: int = 0
+    strips: npt.NDArray[Any] = field(default_factory=lambda: np.empty(0))
+    num_welding_info: int = 0
+    welding_info: list[bhkWeldInfo | None] = field(default_factory=list)
+
+    @classmethod
+    def read(cls, stream: IO[bytes], ctx: ReadContext) -> bhkCMSChunk:
+        self = cls()
+        self.translation = Vector4.read(stream, ctx)
+        self.material_index = read_u32(stream)
+        self.reference = read_u16(stream)
+        self.transform_index = read_u16(stream)
+        self.num_vertices = read_u32(stream)
+        self.vertices = [UshortVector3.read(stream, ctx) for _ in range(int(self.num_vertices / 3))]
+        self.num_indices = read_u32(stream)
+        self.indices = read_array_u16(stream, int(self.num_indices))
+        self.num_strips = read_u32(stream)
+        self.strips = read_array_u16(stream, int(self.num_strips))
+        self.num_welding_info = read_u32(stream)
+        self.welding_info = [bhkWeldInfo.read(stream, ctx) for _ in range(int(self.num_welding_info))]
+        return self
+
+    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
+        self.translation.write(stream, ctx)
+        write_u32(stream, self.material_index)
+        write_u16(stream, self.reference)
+        write_u16(stream, self.transform_index)
+        write_u32(stream, self.num_vertices)
+        for __v in self.vertices:
+            __v.write(stream, ctx)
+        write_u32(stream, self.num_indices)
+        write_array_u16(stream, self.indices)
+        write_u32(stream, self.num_strips)
+        write_array_u16(stream, self.strips)
+        write_u32(stream, self.num_welding_info)
+        for __v in self.welding_info:
+            __v.write(stream, ctx)
+
+
+@dataclass(slots=True)
+class bhkConstraintCInfo(Compound):
+    """Bethesda extension of hkpConstraintInstance."""
+
+    num_entities: int = 0
+    entity_a: int = 0
+    entity_b: int = 0
+    priority: int = 0
+
+    @classmethod
+    def read(cls, stream: IO[bytes], ctx: ReadContext) -> bhkConstraintCInfo:
+        self = cls()
+        self.num_entities = read_u32(stream)
+        self.entity_a = read_i32(stream)
+        self.entity_b = read_i32(stream)
+        self.priority = read_u32(stream)
+        return self
+
+    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
+        write_u32(stream, self.num_entities)
+        write_i32(stream, self.entity_a)
+        write_i32(stream, self.entity_b)
+        write_u32(stream, self.priority)
+
+
+@dataclass(slots=True)
+class bhkConstraintChainCInfo(Compound):
+    """Bethesda extension of hkpConstraintChainInstance."""
+
+    num_chained_entities: int = 0
+    chained_entities: list[int] = field(default_factory=list)
+    constraint_info: bhkConstraintCInfo | None = None
+
+    @classmethod
+    def read(cls, stream: IO[bytes], ctx: ReadContext) -> bhkConstraintChainCInfo:
+        self = cls()
+        self.num_chained_entities = read_u32(stream)
+        self.chained_entities = [read_i32(stream) for _ in range(int(self.num_chained_entities))]
+        self.constraint_info = bhkConstraintCInfo.read(stream, ctx)
+        return self
+
+    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
+        write_u32(stream, self.num_chained_entities)
+        for __v in self.chained_entities:
+            write_i32(stream, __v)
+        self.constraint_info.write(stream, ctx)
+
+
+@dataclass(slots=True)
+class bhkEntityCInfo(Compound):
+    collision_response: int = 0
+    unused_01: int = 0
+    process_contact_callback_delay: int = 0
+
+    @classmethod
+    def read(cls, stream: IO[bytes], ctx: ReadContext) -> bhkEntityCInfo:
+        self = cls()
+        self.collision_response = read_u8(stream)
+        self.unused_01 = read_u8(stream)
+        self.process_contact_callback_delay = read_u16(stream)
+        return self
+
+    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
+        write_u8(stream, self.collision_response)
+        write_u8(stream, self.unused_01)
+        write_u16(stream, self.process_contact_callback_delay)
+
+
+@dataclass(slots=True)
+class bhkMeshMaterial(Compound):
+    """hkpBSMaterial, a subclass of hkpMeshMaterial. hkpMeshMaterial is a base class for material info for hkMeshShapes."""
+
+    material: int = 0
+    filter: HavokFilter | None = None
+
+    @classmethod
+    def read(cls, stream: IO[bytes], ctx: ReadContext) -> bhkMeshMaterial:
+        self = cls()
+        self.material = read_u32(stream)
+        self.filter = HavokFilter.read(stream, ctx)
+        return self
+
+    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
+        write_u32(stream, self.material)
+        self.filter.write(stream, ctx)
+
+
+@dataclass(slots=True)
+class bhkQsTransform(Compound):
+    """Bethesda extension of hkQsTransform. The scale vector is not serialized."""
+
+    translation: Vector4 | None = None
+    rotation: hkQuaternion | None = None
+
+    @classmethod
+    def read(cls, stream: IO[bytes], ctx: ReadContext) -> bhkQsTransform:
+        self = cls()
+        self.translation = Vector4.read(stream, ctx)
+        self.rotation = hkQuaternion.read(stream, ctx)
+        return self
+
+    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
+        self.translation.write(stream, ctx)
+        self.rotation.write(stream, ctx)
+
+
+@dataclass(slots=True)
+class bhkRigidBodyCInfo2010(Compound):
+    unused_01: list[int] = field(default_factory=list)
+    havok_filter: HavokFilter | None = None
+    unused_02: list[int] = field(default_factory=list)
+    unknown_int_1: int = 0
+    collision_response: int = 0
+    unused_03: int = 0
+    process_contact_callback_delay: int = 0
+    translation: Vector4 | None = None
+    rotation: hkQuaternion | None = None
+    linear_velocity: Vector4 | None = None
+    angular_velocity: Vector4 | None = None
+    inertia_tensor: hkMatrix3 | None = None
+    center: Vector4 | None = None
+    mass: float = 0.0
+    linear_damping: float = 0.0
+    angular_damping: float = 0.0
+    time_factor: float = 0.0
+    gravity_factor: float = 0.0
+    friction: float = 0.0
+    rolling_friction_multiplier: float = 0.0
+    restitution: float = 0.0
+    max_linear_velocity: float = 0.0
+    max_angular_velocity: float = 0.0
+    penetration_depth: float = 0.0
+    motion_system: int = 0
+    deactivator_type: int = 0
+    solver_deactivation: int = 0
+    quality_type: int = 0
+    auto_remove_level: int = 0
+    response_modifier_flags: int = 0
+    num_shape_keys_in_contact_point: int = 0
+    force_collided_onto_ppu: bool = False
+    unused_04: list[int] = field(default_factory=list)
+
+    @classmethod
+    def read(cls, stream: IO[bytes], ctx: ReadContext) -> bhkRigidBodyCInfo2010:
+        self = cls()
+        self.unused_01 = [read_u8(stream) for _ in range(4)]
+        self.havok_filter = HavokFilter.read(stream, ctx)
+        self.unused_02 = [read_u8(stream) for _ in range(4)]
+        self.unknown_int_1 = read_u32(stream)
+        self.collision_response = read_u8(stream)
+        self.unused_03 = read_u8(stream)
+        self.process_contact_callback_delay = read_u16(stream)
+        self.translation = Vector4.read(stream, ctx)
+        self.rotation = hkQuaternion.read(stream, ctx)
+        self.linear_velocity = Vector4.read(stream, ctx)
+        self.angular_velocity = Vector4.read(stream, ctx)
+        self.inertia_tensor = hkMatrix3.read(stream, ctx)
+        self.center = Vector4.read(stream, ctx)
+        self.mass = read_f32(stream)
+        self.linear_damping = read_f32(stream)
+        self.angular_damping = read_f32(stream)
+        self.time_factor = read_f32(stream)
+        self.gravity_factor = read_f32(stream)
+        self.friction = read_f32(stream)
+        self.rolling_friction_multiplier = read_f32(stream)
+        self.restitution = read_f32(stream)
+        self.max_linear_velocity = read_f32(stream)
+        self.max_angular_velocity = read_f32(stream)
+        self.penetration_depth = read_f32(stream)
+        self.motion_system = read_u8(stream)
+        self.deactivator_type = read_u8(stream)
+        self.solver_deactivation = read_u8(stream)
+        self.quality_type = read_u8(stream)
+        self.auto_remove_level = read_u8(stream)
+        self.response_modifier_flags = read_u8(stream)
+        self.num_shape_keys_in_contact_point = read_u8(stream)
+        self.force_collided_onto_ppu = read_bool(stream, version=ctx.version)
+        self.unused_04 = [read_u8(stream) for _ in range(12)]
+        return self
+
+    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
+        for __v in self.unused_01:
+            write_u8(stream, __v)
+        self.havok_filter.write(stream, ctx)
+        for __v in self.unused_02:
+            write_u8(stream, __v)
+        write_u32(stream, self.unknown_int_1)
+        write_u8(stream, self.collision_response)
+        write_u8(stream, self.unused_03)
+        write_u16(stream, self.process_contact_callback_delay)
+        self.translation.write(stream, ctx)
+        self.rotation.write(stream, ctx)
+        self.linear_velocity.write(stream, ctx)
+        self.angular_velocity.write(stream, ctx)
+        self.inertia_tensor.write(stream, ctx)
+        self.center.write(stream, ctx)
+        write_f32(stream, self.mass)
+        write_f32(stream, self.linear_damping)
+        write_f32(stream, self.angular_damping)
+        write_f32(stream, self.time_factor)
+        write_f32(stream, self.gravity_factor)
+        write_f32(stream, self.friction)
+        write_f32(stream, self.rolling_friction_multiplier)
+        write_f32(stream, self.restitution)
+        write_f32(stream, self.max_linear_velocity)
+        write_f32(stream, self.max_angular_velocity)
+        write_f32(stream, self.penetration_depth)
+        write_u8(stream, self.motion_system)
+        write_u8(stream, self.deactivator_type)
+        write_u8(stream, self.solver_deactivation)
+        write_u8(stream, self.quality_type)
+        write_u8(stream, self.auto_remove_level)
+        write_u8(stream, self.response_modifier_flags)
+        write_u8(stream, self.num_shape_keys_in_contact_point)
+        write_bool(stream, self.force_collided_onto_ppu, version=ctx.version)
+        for __v in self.unused_04:
+            write_u8(stream, __v)
+
+
+@dataclass(slots=True)
+class bhkRigidBodyCInfo2014(Compound):
+    unused_01: list[int] = field(default_factory=list)
+    havok_filter: HavokFilter | None = None
+    unused_02: list[int] = field(default_factory=list)
+    translation: Vector4 | None = None
+    rotation: hkQuaternion | None = None
+    linear_velocity: Vector4 | None = None
+    angular_velocity: Vector4 | None = None
+    inertia_tensor: hkMatrix3 | None = None
+    center: Vector4 | None = None
+    mass: float = 0.0
+    linear_damping: float = 0.0
+    angular_damping: float = 0.0
+    gravity_factor: float = 0.0
+    friction: float = 0.0
+    rolling_friction_multiplier: float = 0.0
+    restitution: float = 0.0
+    max_linear_velocity: float = 0.0
+    max_angular_velocity: float = 0.0
+    motion_system: int = 0
+    deactivator_type: int = 0
+    solver_deactivation: int = 0
+    unused_03: int = 0
+    penetration_depth: float = 0.0
+    time_factor: float = 0.0
+    unused_04: list[int] = field(default_factory=list)
+    collision_response: int = 0
+    unused_05: int = 0
+    process_contact_callback_delay_3: int = 0
+    quality_type: int = 0
+    auto_remove_level: int = 0
+    response_modifier_flags: int = 0
+    num_shape_keys_in_contact_point: int = 0
+    force_collided_onto_ppu: bool = False
+    unused_06: list[int] = field(default_factory=list)
+
+    @classmethod
+    def read(cls, stream: IO[bytes], ctx: ReadContext) -> bhkRigidBodyCInfo2014:
+        self = cls()
+        self.unused_01 = [read_u8(stream) for _ in range(4)]
+        self.havok_filter = HavokFilter.read(stream, ctx)
+        self.unused_02 = [read_u8(stream) for _ in range(12)]
+        self.translation = Vector4.read(stream, ctx)
+        self.rotation = hkQuaternion.read(stream, ctx)
+        self.linear_velocity = Vector4.read(stream, ctx)
+        self.angular_velocity = Vector4.read(stream, ctx)
+        self.inertia_tensor = hkMatrix3.read(stream, ctx)
+        self.center = Vector4.read(stream, ctx)
+        self.mass = read_f32(stream)
+        self.linear_damping = read_f32(stream)
+        self.angular_damping = read_f32(stream)
+        self.gravity_factor = read_f32(stream)
+        self.friction = read_f32(stream)
+        self.rolling_friction_multiplier = read_f32(stream)
+        self.restitution = read_f32(stream)
+        self.max_linear_velocity = read_f32(stream)
+        self.max_angular_velocity = read_f32(stream)
+        self.motion_system = read_u8(stream)
+        self.deactivator_type = read_u8(stream)
+        self.solver_deactivation = read_u8(stream)
+        self.unused_03 = read_u8(stream)
+        self.penetration_depth = read_f32(stream)
+        self.time_factor = read_f32(stream)
+        self.unused_04 = [read_u8(stream) for _ in range(4)]
+        self.collision_response = read_u8(stream)
+        self.unused_05 = read_u8(stream)
+        self.process_contact_callback_delay_3 = read_u16(stream)
+        self.quality_type = read_u8(stream)
+        self.auto_remove_level = read_u8(stream)
+        self.response_modifier_flags = read_u8(stream)
+        self.num_shape_keys_in_contact_point = read_u8(stream)
+        self.force_collided_onto_ppu = read_bool(stream, version=ctx.version)
+        self.unused_06 = [read_u8(stream) for _ in range(3)]
+        return self
+
+    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
+        for __v in self.unused_01:
+            write_u8(stream, __v)
+        self.havok_filter.write(stream, ctx)
+        for __v in self.unused_02:
+            write_u8(stream, __v)
+        self.translation.write(stream, ctx)
+        self.rotation.write(stream, ctx)
+        self.linear_velocity.write(stream, ctx)
+        self.angular_velocity.write(stream, ctx)
+        self.inertia_tensor.write(stream, ctx)
+        self.center.write(stream, ctx)
+        write_f32(stream, self.mass)
+        write_f32(stream, self.linear_damping)
+        write_f32(stream, self.angular_damping)
+        write_f32(stream, self.gravity_factor)
+        write_f32(stream, self.friction)
+        write_f32(stream, self.rolling_friction_multiplier)
+        write_f32(stream, self.restitution)
+        write_f32(stream, self.max_linear_velocity)
+        write_f32(stream, self.max_angular_velocity)
+        write_u8(stream, self.motion_system)
+        write_u8(stream, self.deactivator_type)
+        write_u8(stream, self.solver_deactivation)
+        write_u8(stream, self.unused_03)
+        write_f32(stream, self.penetration_depth)
+        write_f32(stream, self.time_factor)
+        for __v in self.unused_04:
+            write_u8(stream, __v)
+        write_u8(stream, self.collision_response)
+        write_u8(stream, self.unused_05)
+        write_u16(stream, self.process_contact_callback_delay_3)
+        write_u8(stream, self.quality_type)
+        write_u8(stream, self.auto_remove_level)
+        write_u8(stream, self.response_modifier_flags)
+        write_u8(stream, self.num_shape_keys_in_contact_point)
+        write_bool(stream, self.force_collided_onto_ppu, version=ctx.version)
+        for __v in self.unused_06:
+            write_u8(stream, __v)
+
+
+@dataclass(slots=True)
+class bhkRigidBodyCInfo550_660(Compound):
+    unused_01: list[int] = field(default_factory=list)
+    havok_filter: HavokFilter | None = None
+    unused_02: list[int] = field(default_factory=list)
+    collision_response: int = 0
+    unused_03: int = 0
+    process_contact_callback_delay: int = 0
+    unused_04: list[int] = field(default_factory=list)
+    translation: Vector4 | None = None
+    rotation: hkQuaternion | None = None
+    linear_velocity: Vector4 | None = None
+    angular_velocity: Vector4 | None = None
+    inertia_tensor: hkMatrix3 | None = None
+    center: Vector4 | None = None
+    mass: float = 0.0
+    linear_damping: float = 0.0
+    angular_damping: float = 0.0
+    friction: float = 0.0
+    restitution: float = 0.0
+    max_linear_velocity: float = 0.0
+    max_angular_velocity: float = 0.0
+    penetration_depth: float = 0.0
+    motion_system: int = 0
+    deactivator_type: int = 0
+    solver_deactivation: int = 0
+    quality_type: int = 0
+    unused_05: list[int] = field(default_factory=list)
+
+    @classmethod
+    def read(cls, stream: IO[bytes], ctx: ReadContext) -> bhkRigidBodyCInfo550_660:
+        self = cls()
+        if ctx.version >= pack_version(10, 1, 0, 0):
+            self.unused_01 = [read_u8(stream) for _ in range(4)]
+        if ctx.version >= pack_version(10, 1, 0, 0):
+            self.havok_filter = HavokFilter.read(stream, ctx)
+        if ctx.version >= pack_version(10, 1, 0, 0):
+            self.unused_02 = [read_u8(stream) for _ in range(4)]
+        if ctx.version >= pack_version(10, 1, 0, 0):
+            self.collision_response = read_u8(stream)
+        if ctx.version >= pack_version(10, 1, 0, 0):
+            self.unused_03 = read_u8(stream)
+        if ctx.version >= pack_version(10, 1, 0, 0):
+            self.process_contact_callback_delay = read_u16(stream)
+        self.unused_04 = [read_u8(stream) for _ in range(4)]
+        self.translation = Vector4.read(stream, ctx)
+        self.rotation = hkQuaternion.read(stream, ctx)
+        self.linear_velocity = Vector4.read(stream, ctx)
+        self.angular_velocity = Vector4.read(stream, ctx)
+        self.inertia_tensor = hkMatrix3.read(stream, ctx)
+        self.center = Vector4.read(stream, ctx)
+        self.mass = read_f32(stream)
+        self.linear_damping = read_f32(stream)
+        self.angular_damping = read_f32(stream)
+        self.friction = read_f32(stream)
+        self.restitution = read_f32(stream)
+        if ctx.version >= pack_version(10, 1, 0, 0):
+            self.max_linear_velocity = read_f32(stream)
+        if ctx.version >= pack_version(10, 1, 0, 0):
+            self.max_angular_velocity = read_f32(stream)
+        if ctx.version >= pack_version(10, 1, 0, 0):
+            self.penetration_depth = read_f32(stream)
+        self.motion_system = read_u8(stream)
+        self.deactivator_type = read_u8(stream)
+        self.solver_deactivation = read_u8(stream)
+        self.quality_type = read_u8(stream)
+        self.unused_05 = [read_u8(stream) for _ in range(12)]
+        return self
+
+    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
+        if ctx.version >= pack_version(10, 1, 0, 0):
+            for __v in self.unused_01:
+                write_u8(stream, __v)
+        if ctx.version >= pack_version(10, 1, 0, 0):
+            self.havok_filter.write(stream, ctx)
+        if ctx.version >= pack_version(10, 1, 0, 0):
+            for __v in self.unused_02:
+                write_u8(stream, __v)
+        if ctx.version >= pack_version(10, 1, 0, 0):
+            write_u8(stream, self.collision_response)
+        if ctx.version >= pack_version(10, 1, 0, 0):
+            write_u8(stream, self.unused_03)
+        if ctx.version >= pack_version(10, 1, 0, 0):
+            write_u16(stream, self.process_contact_callback_delay)
+        for __v in self.unused_04:
+            write_u8(stream, __v)
+        self.translation.write(stream, ctx)
+        self.rotation.write(stream, ctx)
+        self.linear_velocity.write(stream, ctx)
+        self.angular_velocity.write(stream, ctx)
+        self.inertia_tensor.write(stream, ctx)
+        self.center.write(stream, ctx)
+        write_f32(stream, self.mass)
+        write_f32(stream, self.linear_damping)
+        write_f32(stream, self.angular_damping)
+        write_f32(stream, self.friction)
+        write_f32(stream, self.restitution)
+        if ctx.version >= pack_version(10, 1, 0, 0):
+            write_f32(stream, self.max_linear_velocity)
+        if ctx.version >= pack_version(10, 1, 0, 0):
+            write_f32(stream, self.max_angular_velocity)
+        if ctx.version >= pack_version(10, 1, 0, 0):
+            write_f32(stream, self.penetration_depth)
+        write_u8(stream, self.motion_system)
+        write_u8(stream, self.deactivator_type)
+        write_u8(stream, self.solver_deactivation)
+        write_u8(stream, self.quality_type)
+        for __v in self.unused_05:
+            write_u8(stream, __v)
+
+
+@dataclass(slots=True)
+class bhkWorldObjCInfoProperty(Compound):
+    """hkWorldObjectCinfo::Property struct"""
+
+    data: int = 0
+    size: int = 0
+    capacity_and_flags: int = 0
+
+    @classmethod
+    def read(cls, stream: IO[bytes], ctx: ReadContext) -> bhkWorldObjCInfoProperty:
+        self = cls()
+        self.data = read_u32(stream)
+        self.size = read_u32(stream)
+        self.capacity_and_flags = read_u32(stream)
+        return self
+
+    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
+        write_u32(stream, self.data)
+        write_u32(stream, self.size)
+        write_u32(stream, self.capacity_and_flags)
+
+
+@dataclass(slots=True)
+class bhkWorldObjectCInfo(Compound):
+    unused_01: list[int] = field(default_factory=list)
+    broad_phase_type: int = 0
+    unused_02: list[int] = field(default_factory=list)
+    property: bhkWorldObjCInfoProperty | None = None
+
+    @classmethod
+    def read(cls, stream: IO[bytes], ctx: ReadContext) -> bhkWorldObjectCInfo:
+        self = cls()
+        self.unused_01 = [read_u8(stream) for _ in range(4)]
+        self.broad_phase_type = read_u8(stream)
+        self.unused_02 = [read_u8(stream) for _ in range(3)]
+        self.property = bhkWorldObjCInfoProperty.read(stream, ctx)
+        return self
+
+    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
+        for __v in self.unused_01:
+            write_u8(stream, __v)
+        write_u8(stream, self.broad_phase_type)
+        for __v in self.unused_02:
+            write_u8(stream, __v)
+        self.property.write(stream, ctx)
+
+
+@dataclass(slots=True)
+class hkAabb(Compound):
+    """Havok AABB using min/max coordinates instead of center/half extents."""
+
+    min: Vector4 | None = None
+    max: Vector4 | None = None
+
+    @classmethod
+    def read(cls, stream: IO[bytes], ctx: ReadContext) -> hkAabb:
+        self = cls()
+        self.min = Vector4.read(stream, ctx)
+        self.max = Vector4.read(stream, ctx)
+        return self
+
+    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
+        self.min.write(stream, ctx)
+        self.max.write(stream, ctx)
+
+
+@dataclass(slots=True)
+class hkMatrix3(Compound):
+    """A 3x3 Havok matrix stored in 4x3 due to memory alignment."""
+
+    m11: float = 0.0
+    m12: float = 0.0
+    m13: float = 0.0
+    m14: float = 0.0
+    m21: float = 0.0
+    m22: float = 0.0
+    m23: float = 0.0
+    m24: float = 0.0
+    m31: float = 0.0
+    m32: float = 0.0
+    m33: float = 0.0
+    m34: float = 0.0
+
+    @classmethod
+    def read(cls, stream: IO[bytes], ctx: ReadContext) -> hkMatrix3:
+        self = cls()
+        self.m11 = read_f32(stream)
+        self.m12 = read_f32(stream)
+        self.m13 = read_f32(stream)
+        self.m14 = read_f32(stream)
+        self.m21 = read_f32(stream)
+        self.m22 = read_f32(stream)
+        self.m23 = read_f32(stream)
+        self.m24 = read_f32(stream)
+        self.m31 = read_f32(stream)
+        self.m32 = read_f32(stream)
+        self.m33 = read_f32(stream)
+        self.m34 = read_f32(stream)
+        return self
+
+    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
+        write_f32(stream, self.m11)
+        write_f32(stream, self.m12)
+        write_f32(stream, self.m13)
+        write_f32(stream, self.m14)
+        write_f32(stream, self.m21)
+        write_f32(stream, self.m22)
+        write_f32(stream, self.m23)
+        write_f32(stream, self.m24)
+        write_f32(stream, self.m31)
+        write_f32(stream, self.m32)
+        write_f32(stream, self.m33)
+        write_f32(stream, self.m34)
+
+
+@dataclass(slots=True)
+class hkQuaternion(Compound):
+    """A quaternion as it appears in the havok objects."""
+
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
+    w: float = 0.0
+
+    @classmethod
+    def read(cls, stream: IO[bytes], ctx: ReadContext) -> hkQuaternion:
+        self = cls()
+        self.x = read_f32(stream)
+        self.y = read_f32(stream)
+        self.z = read_f32(stream)
+        self.w = read_f32(stream)
+        return self
+
+    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
+        write_f32(stream, self.x)
+        write_f32(stream, self.y)
+        write_f32(stream, self.z)
+        write_f32(stream, self.w)
+
+
+@dataclass(slots=True)
+class hkpMoppCode(Compound):
+    data_size: int = 0
+    offset: Vector4 | None = None
+    build_type: int = 0
+    data: list[int] = field(default_factory=list)
+
+    @classmethod
+    def read(cls, stream: IO[bytes], ctx: ReadContext) -> hkpMoppCode:
+        self = cls()
+        self.data_size = read_u32(stream)
+        if ctx.version >= pack_version(10, 1, 0, 0):
+            self.offset = Vector4.read(stream, ctx)
+        if (ctx.bs_version > 34):
+            self.build_type = read_u8(stream)
+        self.data = [read_u8(stream) for _ in range(int(self.data_size))]
+        return self
+
+    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:
+        write_u32(stream, self.data_size)
+        if ctx.version >= pack_version(10, 1, 0, 0):
+            self.offset.write(stream, ctx)
+        if (ctx.bs_version > 34):
+            write_u8(stream, self.build_type)
+        for __v in self.data:
+            write_u8(stream, __v)
 
 
 @dataclass(slots=True)

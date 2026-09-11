@@ -6,19 +6,20 @@ end-to-end ``execute`` path against a fake armature + action, using a real
 :func:`~nifblend.io.block_table.write_nif` round-trip so the written file is
 verified with the same reader the rest of the suite uses.
 
-Until this test module landed, ``NIFBLEND_OT_export_kf`` had zero dedicated
-coverage even though the operator itself was fully implemented (see
-docs/REVIEW_2026-07.md finding 3).
+Regression coverage keeps the registered export operator's orchestration
+separate from the pure animation bridge tests.
 """
 
 from __future__ import annotations
 
+import struct
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from nifblend.io import writer as writer_module
 from nifblend.io.block_table import read_nif
 from nifblend.io.kf import is_kf_file, kf_root_sequences
 from nifblend.ops import export_kf as export_kf_mod
@@ -285,6 +286,42 @@ def test_execute_all_from_armature_writes_multiple_sequences(
         table = read_nif(fh)
     names = {_seq_name(table, seq) for seq in kf_root_sequences(table)}
     assert names == {"Idle", "Walk"}
+
+
+@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.parametrize("phase", ["build", "serialize", "replace"])
+def test_execute_kf_failure_preserves_destination(tmp_path, monkeypatch, existing, phase):
+    path = tmp_path / "out.kf"
+    rig = _FakeArmatureObject("Rig", pose_bones=["Root"], action=_FakeAction("Idle"))
+    context = _fake_context(rig)
+    operator = _op(version_preset="SKYRIM_SE", filepath=str(path))
+    reports = []
+    operator.report = lambda level, message: reports.append((level, message))
+    if existing:
+        assert operator.execute(context) == {"FINISHED"}
+    original = path.read_bytes() if existing else None
+    reports.clear()
+
+    def fail_build(*args, **kwargs):
+        raise ValueError("injected build failure")
+
+    def fail_serialization(stream, table):
+        stream.write(b"partial output")
+        raise struct.error("injected serialization failure")
+
+    def fail_replace(*args):
+        raise OSError("injected replacement failure")
+
+    if phase == "build":
+        monkeypatch.setattr(export_kf_mod, "assemble_kf_block_table", fail_build)
+    elif phase == "serialize":
+        monkeypatch.setattr(export_kf_mod, "write_nif", fail_serialization)
+    else:
+        monkeypatch.setattr(writer_module.os, "replace", fail_replace)
+    assert operator.execute(context) == {"CANCELLED"}
+    assert any(level == {"ERROR"} and "injected" in message for level, message in reports)
+    assert (path.read_bytes() if path.exists() else None) == original
+    assert list(tmp_path.iterdir()) == ([path] if existing else [])
 
 
 # ---- _armature_enum_items ----------------------------------------------------

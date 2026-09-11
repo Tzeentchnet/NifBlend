@@ -324,6 +324,13 @@ class _FakeImage:
         self.name = name
         self.filepath = filepath
         self.colorspace_settings = SimpleNamespace(name="sRGB")
+        self.is_dirty = False
+        self.has_data = True
+
+    def copy(self):
+        image = _FakeImage(self.name + " copy", self.filepath)
+        image.colorspace_settings.name = self.colorspace_settings.name
+        return image
 
 
 class _FakeImages:
@@ -332,6 +339,9 @@ class _FakeImages:
 
     def get(self, name: str) -> _FakeImage | None:
         return self._items.get(name)
+
+    def __iter__(self):
+        return iter(self._items.values())
 
     def new(self, *, name: str, width: int, height: int) -> _FakeImage:
         img = _FakeImage(name)
@@ -433,6 +443,33 @@ def test_blender_wrapper_uses_resolve_texture_callback() -> None:
     img = bpy.data.images.get("C:/Data/textures/foo_d.dds")
     assert img is not None
     assert img.filepath == "C:/Data/textures/foo_d.dds"
+
+
+@pytest.mark.parametrize("color_space", ["sRGB", "Non-Color"])
+@pytest.mark.parametrize("via_file", [False, True])
+def test_normal_image_does_not_mutate_reused_color_image(color_space, via_file):
+    bpy = _make_fake_bpy()
+    path = "textures/shared.dds"
+    resolved = f"C:/Data/{path}"
+    image = (
+        bpy.data.images.load(resolved)
+        if via_file
+        else bpy.data.images.new(name=path, width=1, height=1)
+    )
+    image.colorspace_settings.name = color_space
+    material = material_data_to_blender(
+        MaterialData(name="Shared", textures={"diffuse": path, "normal": path}),
+        bpy=bpy,
+        resolve_texture=(lambda _: resolved) if via_file else None,
+    )
+    bsdf = material.node_tree.nodes.of_kind("ShaderNodeBsdfPrincipled")[0]
+    diffuse = bsdf.inputs["Base Color"].linked_from.owner.image
+    normal = bsdf.inputs["Normal"].linked_from.owner.inputs["Color"].linked_from.owner.image
+    assert diffuse is image
+    assert image.colorspace_settings.name == color_space
+    assert normal.colorspace_settings.name == "Non-Color"
+    assert (normal is image) == (color_space == "Non-Color")
+    assert normal.filepath == image.filepath
 
 
 def test_blender_wrapper_alpha_blend_routes_to_blend_mode() -> None:

@@ -24,9 +24,9 @@ import bpy
 from bpy.props import EnumProperty, IntProperty, StringProperty
 from bpy.types import Operator, PropertyGroup
 
-from nifblend.bridge.textures import audit_image_paths
-from nifblend.format.versions import GameProfile
-from nifblend.preferences import data_root_for, get_prefs
+from ..bridge.textures import audit_image_paths
+from ..format.versions import GameProfile
+from ..preferences import data_root_for, get_prefs
 
 __all__ = [
     "NIFBLEND_OT_bake_diffuse_to_texture",

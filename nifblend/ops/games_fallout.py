@@ -20,16 +20,16 @@ from __future__ import annotations
 import bpy
 from bpy.types import Operator
 
-from nifblend.bridge.games.fallout import (
+from ..bridge.games.fallout import (
     FO76_MESH_SLOT_COUNT,
     promote_triangles_to_segments,
 )
-from nifblend.bridge.mesh_props import apply_segments_to_mesh
-from nifblend.bridge.object_props import (
+from ..bridge.mesh_props import apply_segments_to_mesh
+from ..bridge.object_props import (
     apply_profile_to_object,
     read_profile_from_object,
 )
-from nifblend.format.versions import GameProfile
+from ..format.versions import GameProfile
 
 __all__ = [
     "NIFBLEND_OT_fo4_add_segment",

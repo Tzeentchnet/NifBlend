@@ -17,9 +17,9 @@ from __future__ import annotations
 import bpy
 from bpy.types import Panel
 
-from nifblend.bridge.material_props import get_starfield_material_path
-from nifblend.bridge.object_props import object_profile
-from nifblend.format.versions import GameProfile
+from ..bridge.material_props import get_starfield_material_path
+from ..bridge.object_props import object_profile
+from ..format.versions import GameProfile
 
 __all__ = [
     "NIFBLEND_PT_cell_workflow",
@@ -379,15 +379,22 @@ class NIFBLEND_PT_game_starfield(_SidebarPanel, Panel):
                 shape,
                 "fo76_slots",
                 shape,
-                "num_primitives",
+                "starfield_lod_index",
                 rows=4,
             )
         else:
             layout.label(text="(no external mesh references)")
+        if shape is not None:
+            layout.prop(shape, "starfield_internal_lod_index")
         layout.operator("nifblend.starfield_reload_external_mesh", icon="FILE_REFRESH")
 
         # Phase 9i: Starfield .mat reload
-        mat_slots = list(getattr(obj.data, "materials", []) or [])
+        object_slots = getattr(obj, "material_slots", None)
+        mat_slots = (
+            [slot.material for slot in object_slots]
+            if object_slots is not None
+            else list(getattr(obj.data, "materials", []) or [])
+        )
         stamped: list[tuple[int, str]] = []
         for idx, mslot in enumerate(mat_slots):
             if mslot is None:
@@ -396,7 +403,7 @@ class NIFBLEND_PT_game_starfield(_SidebarPanel, Panel):
             if stamp:
                 stamped.append((idx, stamp))
         layout.separator()
-        layout.label(text="Starfield Material (.mat)")
+        layout.label(text="Starfield Material (JSON)")
         if stamped:
             for idx, rel in stamped:
                 row = layout.row()

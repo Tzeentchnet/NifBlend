@@ -104,6 +104,8 @@ class NifObject:
     fields: list[Field] = field(default_factory=list)
     docstring: str = ""
 
+    stopcond: str | None = None
+
 
 @dataclass(slots=True)
 class Struct:
@@ -289,6 +291,7 @@ def _parse_niobject(elem: ET.Element) -> NifObject:
         module=a.get("module"),
         versions=a.get("versions"),
         docstring=_text(elem),
+        stopcond=a.get("stopcond"),
     )
     for child in elem:
         if child.tag == "field":

@@ -31,8 +31,8 @@ from __future__ import annotations
 import contextlib
 from typing import Any
 
-from nifblend.format.generated.bitfields import AlphaFlags
-from nifblend.format.generated.blocks import (
+from ..format.generated.bitfields import AlphaFlags
+from ..format.generated.blocks import (
     BSEffectShaderProperty,
     BSLightingShaderProperty,
     BSShaderPPLightingProperty,
@@ -42,7 +42,7 @@ from nifblend.format.generated.blocks import (
     NiSourceTexture,
     NiTexturingProperty,
 )
-from nifblend.format.generated.structs import (
+from ..format.generated.structs import (
     Color3,
     Color4,
     FilePath,
@@ -51,7 +51,6 @@ from nifblend.format.generated.structs import (
     TexCoord,
     TexDesc,
 )
-
 from .material_in import CLASSIC_TEXTURE_SLOT_NAMES, TEXTURE_SLOT_NAMES, MaterialData
 
 __all__ = [
@@ -499,7 +498,7 @@ def _populate_common_block(
     """Set the fields the codegen writes unconditionally on the SSE branch."""
     # BSLighting/BSEffect both use the codegen `string` Compound for `name`.
     # Assign a string-table-index form (the modern >= 20.1.0.3 shape).
-    from nifblend.format.generated.structs import string as nif_string
+    from ..format.generated.structs import string as nif_string
 
     blk.name = nif_string(index=int(name_index) & 0xFFFFFFFF)
     blk.controller = -1
@@ -516,11 +515,10 @@ def _populate_classic_common(
     Oblivion property blocks (which inherit ``name`` + ``controller``
     from ``NiObjectNET`` the same way the BS shaders do).
     """
-    from nifblend.format.generated.structs import string as nif_string
+    from ..format.generated.structs import string as nif_string
 
     blk.name = nif_string(index=int(name_index) & 0xFFFFFFFF)
     blk.controller = -1
-    blk.shader_type = int(getattr(data, "shader_type", 0))
 
 
 # Blender mode constants. These are strings in real bpy; we keep them as

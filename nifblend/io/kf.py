@@ -17,8 +17,8 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from nifblend.format.generated.blocks import NiControllerSequence
-from nifblend.io.block_table import BlockTable
+from ..format.generated.blocks import NiControllerSequence
+from .block_table import BlockTable
 
 __all__ = ["is_kf_file", "iter_controller_sequences", "kf_root_sequences"]
 

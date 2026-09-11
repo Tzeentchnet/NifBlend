@@ -163,6 +163,49 @@ def test_apply_segments_none_clears():
     assert read_segments_from_mesh(mesh) is None
 
 
+@pytest.mark.parametrize("value", [0, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF])
+def test_segment_uint32_rna_round_trip(value):
+    original = MeshSegments(
+        num_primitives=value,
+        total_segments=1,
+        segments=[
+            MeshSegment(
+                start_index=value,
+                num_primitives=value,
+                parent_array_index=value,
+                sub_segments=[MeshSubSegment(value, value, value, value)],
+            )
+        ],
+    )
+    mesh = _fake_mesh()
+    apply_segments_to_mesh(mesh, original)
+    expected_signed = value if value < 0x80000000 else value - 0x100000000
+    props = mesh.nifblend_shape
+    assert props.num_primitives == expected_signed
+    segment = props.segments[0]
+    for row in (segment, segment.sub_segments[0]):
+        assert row.start_index == expected_signed
+        assert row.num_primitives == expected_signed
+        assert row.parent_array_index == expected_signed
+    assert segment.sub_segments[0].unused == expected_signed
+    assert read_segments_from_mesh(mesh) == original
+
+
+@pytest.mark.parametrize("value", [0, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF])
+def test_fo76_uint32_rna_round_trip(value):
+    original = ExternalMeshLink(
+        lod_index=0, mesh_path="meshes/test.mesh", num_verts=value, indices_size=value, flags=value
+    )
+    mesh = _fake_mesh()
+    apply_fo76_slots_to_mesh(mesh, normalise_fo76_slots([original]))
+    slot = mesh.nifblend_shape.fo76_slots[0]
+    expected_signed = value if value < 0x80000000 else value - 0x100000000
+    assert slot.num_verts == expected_signed
+    assert slot.indices_size == expected_signed
+    assert slot.flags == expected_signed
+    assert read_fo76_slots_from_mesh(mesh) == [original]
+
+
 def test_apply_and_read_segments_with_subsegments():
     original = MeshSegments(
         num_primitives=30,

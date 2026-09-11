@@ -156,6 +156,12 @@ def stub_material_builder(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
         return mat
 
     monkeypatch.setattr(op_mod, "material_data_to_blender", _build)
+    monkeypatch.setattr(
+        op_mod.bpy,
+        "data",
+        SimpleNamespace(user_map=lambda: {}, batch_remove=lambda **kwargs: None),
+        raising=False,
+    )
     return calls
 
 

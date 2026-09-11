@@ -24,13 +24,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from nifblend.format.generated.blocks import (
+from ..format.generated.blocks import (
     BSLODTriShape,
     NiLODNode,
 )
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from nifblend.io.block_table import BlockTable
+    from ..io.block_table import BlockTable
 
 __all__ = [
     "LODGroup",

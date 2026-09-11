@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from nifblend.ops.import_batch import parse_and_decode_many
+from .ops.import_batch import parse_and_decode_many
 
 __all__ = [
     "BenchmarkComparison",

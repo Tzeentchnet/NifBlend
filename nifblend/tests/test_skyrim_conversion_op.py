@@ -22,6 +22,7 @@ from nifblend.bridge.object_props import (
     read_profile_from_object,
 )
 from nifblend.format.versions import GameProfile
+from nifblend.ops import games_skyrim
 from nifblend.ops.games_skyrim import (
     NIFBLEND_OT_skyrim_le_to_se,
     NIFBLEND_OT_skyrim_se_to_le,
@@ -69,6 +70,28 @@ def _ctx(selected: list[Any], active: Any | None = None) -> SimpleNamespace:
 
 
 # ---- execute(): scope ----------------------------------------------------
+
+
+@pytest.mark.parametrize("target", [GameProfile.SKYRIM_LE, GameProfile.SKYRIM_SE])
+@pytest.mark.parametrize("change_bits", [False, True])
+def test_conversion_preserves_signed_rna_flags(target, change_bits):
+    class SignedProps(SimpleNamespace):
+        def __setattr__(self, name, value):
+            if not -0x80000000 <= value <= 0x7FFFFFFF:
+                raise ValueError("RNA integer out of range")
+            super().__setattr__(name, value)
+
+    material = SimpleNamespace(nifblend=SignedProps(shader_flags_1=-0x80000000, shader_flags_2=-1))
+    mesh = _make_mesh_object("Flags", GameProfile.SKYRIM_LE, materials=[material])
+
+    def converter(flags_1, flags_2):
+        assert (flags_1, flags_2) == (0x80000000, 0xFFFFFFFF)
+        return (flags_2, flags_1) if change_bits else (flags_1, flags_2)
+
+    assert games_skyrim._convert_selected(_ctx([mesh]), converter, target) == (1, 1)
+    expected = (-1, -0x80000000) if change_bits else (-0x80000000, -1)
+    assert (material.nifblend.shader_flags_1, material.nifblend.shader_flags_2) == expected
+    assert read_profile_from_object(mesh) == target
 
 
 def test_le_to_se_only_touches_selected_objects() -> None:

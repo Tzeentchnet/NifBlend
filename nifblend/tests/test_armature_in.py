@@ -20,7 +20,7 @@ from nifblend.bridge.armature_in import (
     world_matrix_to_trs,
 )
 from nifblend.bridge.armature_props import read_bind_matrix_from_props
-from nifblend.format.generated.blocks import NiNode
+from nifblend.format.generated.blocks import BSFadeNode, NiNode
 from nifblend.format.generated.structs import (
     Matrix33,
     SizedString,
@@ -50,12 +50,13 @@ def _identity_rot() -> Matrix33:
 def _node(
     *,
     name_idx: int,
+    node_type=NiNode,
     translation: tuple[float, float, float] = (0.0, 0.0, 0.0),
     rotation: Matrix33 | None = None,
     scale: float = 1.0,
     children: list[int] | None = None,
 ) -> NiNode:
-    n = NiNode()
+    n = node_type()
     n.name = nif_string(index=name_idx)
     n.translation = Vector3(*translation)
     n.rotation = rotation if rotation is not None else _identity_rot()
@@ -93,12 +94,14 @@ def test_single_root_node_becomes_one_bone() -> None:
     np.testing.assert_array_almost_equal(bone.world_matrix, bone.local_matrix)
 
 
-def test_parent_child_world_matrix_is_composed() -> None:
+@pytest.mark.parametrize("root_type", [NiNode, BSFadeNode])
+@pytest.mark.parametrize("child_type", [NiNode, BSFadeNode])
+def test_parent_child_world_matrix_is_composed(root_type, child_type) -> None:
     # Root translates +X by 10; child translates +Y by 5 in its local frame.
     # Identity rotations everywhere, so the child's world translation is
     # (10, 5, 0).
-    root = _node(name_idx=0, translation=(10.0, 0.0, 0.0), children=[1])
-    child = _node(name_idx=1, translation=(0.0, 5.0, 0.0))
+    root = _node(name_idx=0, node_type=root_type, translation=(10.0, 0.0, 0.0), children=[1])
+    child = _node(name_idx=1, node_type=child_type, translation=(0.0, 5.0, 0.0))
     table = _table([root, child], ["Root", "Child"])
 
     arm = ninode_tree_to_armature_data(table, 0)  # type: ignore[arg-type]
@@ -110,8 +113,9 @@ def test_parent_child_world_matrix_is_composed() -> None:
     np.testing.assert_array_almost_equal(arm.bones[1].local_matrix[:3, 3], [0.0, 5.0, 0.0])
 
 
-def test_skip_root_drops_top_level_node_but_keeps_children() -> None:
-    root = _node(name_idx=0, translation=(100.0, 0.0, 0.0), children=[1, 2])
+@pytest.mark.parametrize("root_type", [NiNode, BSFadeNode])
+def test_skip_root_drops_top_level_node_but_keeps_children(root_type) -> None:
+    root = _node(name_idx=0, node_type=root_type, translation=(100.0, 0.0, 0.0), children=[1, 2])
     a = _node(name_idx=1, translation=(1.0, 0.0, 0.0))
     b = _node(name_idx=2, translation=(2.0, 0.0, 0.0))
     table = _table([root, a, b], ["SceneRoot", "BoneA", "BoneB"])
@@ -295,6 +299,24 @@ def test_blender_wrapper_stamps_bind_matrix_on_data_bones(fake_bpy: Any) -> None
         stored = read_bind_matrix_from_props(data_bone)
         assert stored is not None
         np.testing.assert_array_equal(stored, bone.local_matrix)
+
+
+def test_blender_wrapper_minimum_length_preserves_heads_and_binds(fake_bpy: Any) -> None:
+    data = _simple_armature_data()
+    obj = armature_data_to_blender(data, bpy=fake_bpy, minimum_bone_length=2.0)
+    for bone, edit_bone in zip(data.bones, obj.data.edit_bones.bones, strict=True):
+        np.testing.assert_array_equal(edit_bone.head, bone.world_matrix[:3, 3])
+        assert np.linalg.norm(np.asarray(edit_bone.tail) - edit_bone.head) == pytest.approx(2)
+        np.testing.assert_array_equal(
+            read_bind_matrix_from_props(obj.data.bones[bone.name]), bone.local_matrix
+        )
+
+
+@pytest.mark.parametrize("length", [-1, float("nan"), float("inf")])
+def test_blender_wrapper_rejects_invalid_minimum_length(fake_bpy: Any, length: float) -> None:
+    with pytest.raises(ValueError, match="Minimum bone length"):
+        armature_data_to_blender(_simple_armature_data(), bpy=fake_bpy, minimum_bone_length=length)
+    assert not fake_bpy.data.armatures.created
 
 
 # ---- compute_world_transforms (Phase 4 step 9) ----------------------------

@@ -126,6 +126,63 @@ def test_from_blender_picks_quaternion_when_present() -> None:
         assert axis.shape == (0, 2)
 
 
+def _slotted_action():
+    slots = [SimpleNamespace(identifier=name, users=lambda: []) for name in ("OBFirst", "OBSecond")]
+    channelbags = [
+        SimpleNamespace(
+            fcurves=[
+                _FakeFCurve(
+                    'pose.bones["Root"].location', 0, [(frame, value), (frame + 30, value + 1)]
+                )
+            ]
+        )
+        for frame, value in ((1, 10), (61, 90))
+    ]
+    strip = SimpleNamespace(type="KEYFRAME", channelbag=lambda slot: channelbags[slots.index(slot)])
+    return SimpleNamespace(
+        name="Slotted", slots=slots, layers=[SimpleNamespace(strips=[strip])], frame_range=(1, 31)
+    )
+
+
+def test_from_blender_reads_explicit_action_slot():
+    action = _slotted_action()
+    anim = animation_data_from_blender(action, slot=action.slots[1])
+    assert len(anim.tracks) == 1
+    np.testing.assert_allclose(anim.tracks[0].translation[:, 1], [90, 91])
+    assert anim.start_time == pytest.approx(61 / 30)
+    assert anim.stop_time == pytest.approx(91 / 30)
+
+
+def test_from_blender_reads_owner_bound_slot():
+    action = _slotted_action()
+    owner = SimpleNamespace(
+        animation_data=SimpleNamespace(action=action, action_slot=action.slots[0])
+    )
+    anim = animation_data_from_blender(action, owner=owner)
+    assert len(anim.tracks) == 1
+    np.testing.assert_allclose(anim.tracks[0].translation[:, 1], [10, 11])
+    assert anim.start_time == pytest.approx(1 / 30)
+    assert anim.stop_time == pytest.approx(31 / 30)
+
+
+def test_from_blender_rejects_ambiguous_action_slots():
+    with pytest.raises(ValueError, match="Multiple Action slots"):
+        animation_data_from_blender(_slotted_action())
+
+
+def test_from_blender_reads_sole_action_slot():
+    action = _slotted_action()
+    action.slots.pop()
+    anim = animation_data_from_blender(action)
+    assert len(anim.tracks) == 1
+    np.testing.assert_allclose(anim.tracks[0].translation[:, 1], [10, 11])
+
+
+def test_from_blender_rejects_unknown_action_api():
+    with pytest.raises(AttributeError):
+        animation_data_from_blender(SimpleNamespace(name="Unsupported"))
+
+
 def test_from_blender_routes_euler_when_no_quaternion() -> None:
     fcurves = [
         _FakeFCurve('pose.bones["B"].rotation_euler', 0, [(0, 0.1), (30, 0.2)]),

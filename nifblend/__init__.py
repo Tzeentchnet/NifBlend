@@ -29,6 +29,7 @@ from .ops import (
     games_oblivion,
     games_skyrim,
     games_starfield,
+    import_ba2,
     import_batch,
     import_cell,
     import_kf,
@@ -47,6 +48,7 @@ __all__ = ["register", "unregister"]
 _CLASSES: tuple[type, ...] = (
     # Import / export operators.
     import_nif.NIFBLEND_OT_import_nif,
+    import_ba2.NIFBLEND_OT_import_ba2,
     import_kf.NIFBLEND_OT_import_kf,
     import_batch.NIFBLEND_OT_import_batch,
     import_cell.NIFBLEND_OT_import_cell,
@@ -99,6 +101,10 @@ _CLASSES: tuple[type, ...] = (
 
 
 def _menu_func_import(self: bpy.types.Menu, _context: bpy.types.Context) -> None:
+    self.layout.operator(
+        import_ba2.NIFBLEND_OT_import_ba2.bl_idname,
+        text="Starfield BA2 (NifBlend) (.ba2)",
+    )
     self.layout.operator(
         import_nif.NIFBLEND_OT_import_nif.bl_idname,
         text="NIF (NifBlend) (.nif)",

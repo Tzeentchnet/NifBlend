@@ -11,16 +11,17 @@ from __future__ import annotations
 import bpy
 from bpy.types import Operator
 
-from nifblend.bridge.games.skyrim import (
+from ..bridge.games.skyrim import (
     convert_shader_flags_le_to_se,
     convert_shader_flags_se_to_le,
 )
-from nifblend.bridge.material_props import PROP_ATTR
-from nifblend.bridge.object_props import (
+from ..bridge.material_props import PROP_ATTR
+from ..bridge.mesh_props import _from_rna_uint32, _to_rna_int32
+from ..bridge.object_props import (
     apply_profile_to_object,
     read_profile_from_object,
 )
-from nifblend.format.versions import GameProfile
+from ..format.versions import GameProfile
 
 __all__ = [
     "NIFBLEND_OT_skyrim_le_to_se",
@@ -52,13 +53,13 @@ def _convert_selected(
             props = getattr(mat, PROP_ATTR, None)
             if props is None:
                 continue
-            f1 = int(getattr(props, "shader_flags_1", 0))
-            f2 = int(getattr(props, "shader_flags_2", 0))
+            f1 = _from_rna_uint32(getattr(props, "shader_flags_1", 0))
+            f2 = _from_rna_uint32(getattr(props, "shader_flags_2", 0))
             new1, new2 = converter(f1, f2)
             if new1 != f1:
-                props.shader_flags_1 = new1
+                props.shader_flags_1 = _to_rna_int32(new1)
             if new2 != f2:
-                props.shader_flags_2 = new2
+                props.shader_flags_2 = _to_rna_int32(new2)
             mats_touched += 1
         # update stamp
         apply_profile_to_object(

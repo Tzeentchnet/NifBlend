@@ -295,9 +295,11 @@ class _FakeMesh:
 
     def from_pydata(self, verts: Any, edges: Any, faces: Any) -> None:
         self.from_pydata_args = (verts, edges, faces)
+        self.polygons = [SimpleNamespace(use_smooth=False) for _ in faces]
 
     def normals_split_custom_set(self, normals: list[list[float]]) -> None:
         self.split_normals = normals
+        self.smooth_at_normal_assignment = [polygon.use_smooth for polygon in self.polygons]
 
     def update(self) -> None:
         self.updated = True
@@ -348,6 +350,17 @@ def test_blender_wrapper_flips_uv_v(fake_bpy: Any) -> None:
     assert layer.data.uv == pytest.approx(
         [0.1, 1 - 0.2, 0.3, 1 - 0.4, 0.5, 1 - 0.9]
     )
+
+
+@pytest.mark.parametrize("smooth_faces", [False, True])
+def test_smooth_faces_are_set_before_custom_normals(fake_bpy, smooth_faces):
+    data = MeshData(
+        name="Smooth normals", positions=np.eye(3, dtype=np.float32),
+        triangles=np.array([[0, 1, 2]], dtype=np.uint32),
+        normals=np.tile(np.array([0, 0, 1], dtype=np.float32), (3, 1)),
+    )
+    mesh = mesh_data_to_blender(data, bpy=fake_bpy, smooth_faces=smooth_faces)
+    assert mesh.smooth_at_normal_assignment == [smooth_faces]
 
 
 def test_blender_wrapper_writes_vertex_colors(fake_bpy: Any) -> None:

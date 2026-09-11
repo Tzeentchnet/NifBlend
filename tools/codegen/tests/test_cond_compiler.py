@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -66,6 +67,10 @@ def _is_valid_python_expr(src: str) -> bool:
         ("x > 3.402823466e+38", ["x", ">", "3.402823466e+38"]),
         ("x > 1.0E-7", ["x", ">", "1.0E-7"]),
         ("x > 5e10", ["x", ">", "5e10"]),
+        ("!Flags", ["!", "Flags"]),
+        ("!(Flags != 0)", ["!", "(", "Flags", "!=", "0", ")"]),
+        ("!!Flags", ["!", "!", "Flags"]),
+        ("!Flags && Other Flags", ["!", "Flags", "&&", "Other Flags"]),
     ],
 )
 def test_tokenize(src: str, expected_tokens: list[str]) -> None:
@@ -124,6 +129,59 @@ def test_vercond_with_version_literal(compiler) -> None:  # type: ignore[no-unty
     assert _is_valid_python_expr(out)
     assert "pack_version(20, 2, 0, 7)" in out
     assert "ctx.version" in out
+
+
+@pytest.mark.parametrize(
+    "version, bs_version, expected",
+    [
+        (0x14000005, 0, True),
+        (0x14000005, 11, True),
+        (0x14020007, 0, True),
+        (0x14020007, 83, False),
+        (0x14020007, 100, False),
+        (0x14020007, 130, False),
+    ],
+)
+def test_vercond_negated_bethesda_version(compiler, version, bs_version, expected):
+    out = compiler.compile_vercond("!#BS202#", _ident_passthrough)
+    actual = eval(
+        out,
+        {
+            "__builtins__": {},
+            "ctx": SimpleNamespace(version=version, bs_version=bs_version),
+            "pack_version": lambda *parts: int.from_bytes(bytes(parts), "big"),
+        },
+    )
+    assert actual is expected
+
+
+@pytest.mark.parametrize(
+    "expression, flags, expected",
+    [
+        ("!Flags", 0, True),
+        ("!Flags", 2, False),
+        ("!!Flags", 2, True),
+        ("!((Flags #BITAND# 1) != 0)", 0, True),
+        ("!((Flags #BITAND# 1) != 0)", 1, False),
+        ("!((Flags #BITAND# 1) != 0)", 2, True),
+        ("!Flags == 2", 1, False),
+        ("!Flags #BITAND# 2", 0, 0),
+        ("!Flags + 2", 0, 3),
+        ("!Flags && Flags != 2", 0, True),
+        ("Flags == 2 || !Flags", 2, True),
+        ("!-Flags", 2, False),
+    ],
+)
+def test_cond_unary_not_precedence(compiler, expression, flags, expected):
+    out = compiler.compile_cond(expression, _ident_passthrough)
+    actual = eval(out, {"__builtins__": {}, "self": SimpleNamespace(flags=flags)})
+    assert actual == expected
+
+
+@pytest.mark.parametrize("expression", ["!", "!!", "!()", "!(Flags", "!&& Flags"])
+def test_cond_rejects_missing_or_unclosed_unary_operand(compiler, expression):
+    with pytest.raises(ValueError):
+        compiler.compile_cond(expression, _ident_passthrough)
 
 
 # ---- cond against real schema ---------------------------------------------

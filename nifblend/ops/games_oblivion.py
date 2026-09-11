@@ -5,9 +5,9 @@ from __future__ import annotations
 import bpy
 from bpy.types import Operator
 
-from nifblend.bridge.games.oblivion import triangles_to_strips
-from nifblend.bridge.object_props import read_profile_from_object
-from nifblend.format.versions import GameProfile
+from ..bridge.games.oblivion import triangles_to_strips
+from ..bridge.object_props import read_profile_from_object
+from ..format.versions import GameProfile
 
 __all__ = ["NIFBLEND_OT_oblivion_stripify"]
 

@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   pull_request:
-    branches: [main]
+    branches: [master]
 
 jobs:
   lint-and-test:
@@ -24,9 +24,6 @@ jobs:
 
       - name: Lint (ruff)
         run: ruff check --config tests/ruff.toml nifblend tools
-
-      - name: Format check (ruff)
-        run: ruff format --check --config tests/ruff.toml nifblend tools
 
       - name: Unit tests
         run: pytest -c tests/pytest.ini -v

@@ -10,12 +10,14 @@ export round-trip can re-emit them; the bridge does not interpret them.
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Iterable
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-from nifblend.bridge.external_assets import ExternalAssetResolver
-from nifblend.bridge.material_in import MaterialData
+from ..external_assets import ExternalAssetResolver
+from ..material_in import MaterialData
 
 __all__ = [
     "StarfieldMaterialError",
@@ -38,9 +40,9 @@ _TEXTURE_CHANNEL_TO_SLOT: dict[str, str] = {
     "Diffuse": "diffuse",
     "Albedo": "diffuse",
     "Normal": "normal",
-    "Roughness": "subsurface",  # closest existing slot the graph wires
-    "Metallic": "env_mask",
-    "Metalness": "env_mask",
+    "Roughness": "roughness",
+    "Metallic": "metallic",
+    "Metalness": "metallic",
     "Emissive": "glow",
     "Emission": "glow",
     "Height": "height",
@@ -49,36 +51,140 @@ _TEXTURE_CHANNEL_TO_SLOT: dict[str, str] = {
 
 
 def _color3(value: Any, default: tuple[float, float, float]) -> tuple[float, float, float]:
+    if value is None:
+        return default
     if not isinstance(value, (list, tuple)) or len(value) < 3:
-        return default
-    try:
-        return (float(value[0]), float(value[1]), float(value[2]))
-    except (TypeError, ValueError):
-        return default
+        raise StarfieldMaterialError("Material color must contain at least three numbers")
+    return (
+        _float(value[0], default[0]),
+        _float(value[1], default[1]),
+        _float(value[2], default[2]),
+    )
 
 
 def _color4(
     value: Any, default: tuple[float, float, float, float]
 ) -> tuple[float, float, float, float]:
-    if not isinstance(value, (list, tuple)) or len(value) < 3:
+    if value is None:
         return default
-    try:
-        rgb = (float(value[0]), float(value[1]), float(value[2]))
-    except (TypeError, ValueError):
-        return default
-    a = float(value[3]) if len(value) >= 4 else default[3]
-    return (*rgb, a)
+    rgb = _color3(value, default[:3])
+    alpha = _float(value[3], default[3]) if len(value) >= 4 else default[3]
+    return (*rgb, alpha)
 
 
 def _float(value: Any, default: float) -> float:
-    if isinstance(value, (int, float)):
-        return float(value)
-    return default
+    if value is None:
+        return default
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise StarfieldMaterialError("Material values must be finite numbers") from exc
+    if not math.isfinite(number):
+        raise StarfieldMaterialError("Material values must be finite numbers")
+    return number
 
 
-def decode_starfield_material(
-    payload: dict[str, Any], *, name: str | None = None
-) -> MaterialData:
+def _value(payload: dict[str, Any], *keys: str) -> Any:
+    return next((payload[key] for key in keys if key in payload), None)
+
+
+def _decode_object_graph(payload: dict[str, Any], name: str | None) -> MaterialData:
+    objects = payload.get("Objects")
+    if payload.get("Version") != 1 or not isinstance(objects, list) or not objects:
+        raise StarfieldMaterialError("Unsupported or empty Starfield material object graph")
+    if not all(isinstance(item, dict) for item in objects):
+        raise StarfieldMaterialError("Material objects must be dictionaries")
+    by_id = {}
+    for item in objects:
+        identifier = item.get("ID")
+        if identifier is not None:
+            if not isinstance(identifier, str) or not identifier or identifier in by_id:
+                raise StarfieldMaterialError("Invalid or duplicate material object ID")
+            by_id[identifier] = item
+
+    def components(item, allowed):
+        result = {}
+        entries = item.get("Components", [])
+        if not isinstance(entries, list):
+            raise StarfieldMaterialError("Material components must be an array")
+        for component in entries:
+            if not isinstance(component, dict) or not isinstance(component.get("Data"), dict):
+                raise StarfieldMaterialError("Invalid material component")
+            kind, index = component.get("Type"), component.get("Index", 0)
+            if (
+                not isinstance(kind, str)
+                or kind not in allowed
+                or type(index) is not int
+                or (kind, index) in result
+            ):
+                raise StarfieldMaterialError(f"Unsupported or duplicate material component: {kind}")
+            result[kind, index] = component["Data"]
+        return result
+
+    def linked(source, kind):
+        links = [value for (component, _), value in source.items() if component == kind]
+        if len(links) != 1 or (kind, 0) not in source:
+            raise StarfieldMaterialError(
+                f"Expected one index-zero {kind}; multilayer materials are unsupported"
+            )
+        identifier = links[0].get("ID")
+        if not isinstance(identifier, str) or identifier not in by_id:
+            raise StarfieldMaterialError(f"Unresolved material graph reference: {identifier!r}")
+        return by_id[identifier]
+
+    root = objects[0]
+    parent = str(root.get("Parent", "")).replace("\\", "/").lower().removeprefix("data/")
+    if parent != "materials/layered/shadermodels/1layerstandard.mat":
+        raise StarfieldMaterialError(
+            "Only the single-layer standard Starfield material graph is supported"
+        )
+    root_components = components(root, {"BSComponentDB::CTName", "BSMaterial::LayerID"})
+    layer = linked(root_components, "BSMaterial::LayerID")
+    layer_components = components(layer, {"BSMaterial::MaterialID", "BSMaterial::UVStreamID"})
+    uv_stream = linked(layer_components, "BSMaterial::UVStreamID")
+    components(uv_stream, set())
+    material = linked(layer_components, "BSMaterial::MaterialID")
+    material_components = components(material, {"BSMaterial::TextureSetID"})
+    texture_set = linked(material_components, "BSMaterial::TextureSetID")
+    texture_components = components(
+        texture_set, {"BSMaterial::MRTextureFile", "BSMaterial::MipBiasSetting"}
+    )
+    slots = {0: "diffuse", 1: "normal", 3: "roughness", 4: "metallic"}
+    textures = {}
+    for (kind, index), values in texture_components.items():
+        if kind != "BSMaterial::MRTextureFile":
+            continue
+        if index not in slots:
+            raise StarfieldMaterialError(f"Unsupported Starfield texture channel {index}")
+        path = values.get("FileName")
+        if not isinstance(path, str):
+            raise StarfieldMaterialError("Texture filename must be a string")
+        path = path.replace("\\", "/").lower().removeprefix("data/")
+        if (
+            not path.startswith("textures/")
+            or any(part in ("", ".", "..") for part in path.split("/"))
+            or ":" in path
+        ):
+            raise StarfieldMaterialError(f"Unsafe texture path: {path!r}")
+        textures[slots[index]] = path
+    if not textures:
+        raise StarfieldMaterialError("Material graph has no explicit textures")
+    material_name = root_components.get(("BSComponentDB::CTName", 0), {}).get("Name")
+    data = MaterialData(
+        name=name or str(material_name or "StarfieldMaterial"), origin="StarfieldMaterial"
+    )
+    data.base_color = (1.0, 1.0, 1.0, 1.0)
+    data.specular_strength = 0.0
+    data.smoothness = 0.5
+    data.textures = textures
+    data.starfield_extras = deepcopy(payload)
+    data.starfield_extras["import_warnings"] = [
+        "Single-layer texture preview: external material parent parameters are not evaluated"
+    ]
+    return data
+
+
+def decode_starfield_material(payload: dict[str, Any], *, name: str | None = None) -> MaterialData:
     """Decode a parsed JSON dict into a :class:`MaterialData`.
 
     The dict is the structure documented in
@@ -91,6 +197,8 @@ def decode_starfield_material(
         raise StarfieldMaterialError(
             f"expected JSON object at the document root, got {type(payload).__name__}"
         )
+    if "Objects" in payload:
+        return _decode_object_graph(payload, name)
 
     resolved_name = (
         name
@@ -100,27 +208,27 @@ def decode_starfield_material(
 
     data = MaterialData(name=resolved_name, origin="StarfieldMaterial")
     data.base_color = _color4(
-        payload.get("BaseColor") or payload.get("base_color"),
+        _value(payload, "BaseColor", "base_color"),
         (1.0, 1.0, 1.0, 1.0),
     )
     data.emissive_color = _color3(
-        payload.get("EmissiveColor") or payload.get("emissive_color"),
+        _value(payload, "EmissiveColor", "emissive_color"),
         (0.0, 0.0, 0.0),
     )
     data.emissive_multiple = _float(
-        payload.get("EmissiveIntensity") or payload.get("emissive_intensity"),
+        _value(payload, "EmissiveIntensity", "emissive_intensity"),
         0.0,
     )
     # Starfield reports roughness in [0, 1]; smoothness = 1 - roughness for
     # the existing Principled-BSDF graph that keys on smoothness.
-    roughness = _float(payload.get("Roughness") or payload.get("roughness"), 0.5)
+    roughness = _float(_value(payload, "Roughness", "roughness"), 0.5)
     data.smoothness = max(0.0, min(1.0, 1.0 - roughness))
     data.specular_strength = _float(
-        payload.get("Metalness") or payload.get("Metallic") or payload.get("metallic"),
+        _value(payload, "Metalness", "Metallic", "metallic"),
         0.0,
     )
 
-    textures = payload.get("Textures") or payload.get("textures") or {}
+    textures = _value(payload, "Textures", "textures") or {}
     if isinstance(textures, dict):
         for channel, path in textures.items():
             if not isinstance(path, str) or not path:
@@ -128,11 +236,7 @@ def decode_starfield_material(
             slot = _TEXTURE_CHANNEL_TO_SLOT.get(channel, channel.lower())
             data.textures[slot] = path
 
-    # Stash the raw payload on the bridge dataclass so future export work can
-    # round-trip every key the v1.1 reader does not interpret. We attach via
-    # ``object.__setattr__`` because ``MaterialData`` is a slotted dataclass
-    # and the field isn't part of its declared schema (yet).
-    extras = {
+    data.starfield_extras = {
         k: v
         for k, v in payload.items()
         if k
@@ -154,26 +258,12 @@ def decode_starfield_material(
             "textures",
         }
     }
-    if extras:
-        # Slotted dataclass — use a plain attr on the instance __dict__
-        # surrogate by going through ``__class__.__dict__``-aware dance.
-        # ``MaterialData`` has ``__slots__`` declared, so attaching an
-        # unknown attribute would raise; route the extras through a
-        # weakref-friendly module-level cache keyed by id().
-        _STARFIELD_EXTRAS[id(data)] = extras
-
     return data
-
-
-#: Module-level extras cache keyed by ``id(MaterialData)``. Slotted dataclasses
-#: refuse arbitrary attribute writes; this side-channel keeps the round-trip
-#: payload accessible without widening the bridge dataclass's ``__slots__``.
-_STARFIELD_EXTRAS: dict[int, dict[str, Any]] = {}
 
 
 def get_starfield_extras(data: MaterialData) -> dict[str, Any]:
     """Return the round-trip extras dict captured for ``data`` (or empty)."""
-    return _STARFIELD_EXTRAS.get(id(data), {})
+    return data.starfield_extras
 
 
 def load_starfield_material(
@@ -196,7 +286,7 @@ def load_starfield_material(
     try:
         with Path(abs_path).open("r", encoding="utf-8") as fh:
             payload = json.load(fh)
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise StarfieldMaterialError(f"failed to read {abs_path}: {exc}") from exc
     return decode_starfield_material(payload, name=name or Path(rel_path).stem)
 

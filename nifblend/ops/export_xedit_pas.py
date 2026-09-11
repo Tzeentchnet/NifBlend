@@ -16,6 +16,8 @@ import bpy
 from bpy.props import StringProperty
 from bpy.types import Operator
 
+from .. import scripts
+
 __all__ = ["PAS_RESOURCE", "NIFBLEND_OT_export_xedit_pas", "load_pas_text"]
 
 
@@ -24,11 +26,7 @@ PAS_RESOURCE = "blender_export.pas"
 
 def load_pas_text() -> str:
     """Return the bundled ``.pas`` script's source text."""
-    return (
-        resources.files("nifblend.scripts")
-        .joinpath(PAS_RESOURCE)
-        .read_text(encoding="utf-8")
-    )
+    return resources.files(scripts).joinpath(PAS_RESOURCE).read_text(encoding="utf-8")
 
 
 class NIFBLEND_OT_export_xedit_pas(Operator):

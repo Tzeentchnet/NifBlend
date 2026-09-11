@@ -39,12 +39,11 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import numpy.typing as npt
 
-from nifblend.format.generated.blocks import NiNode
-
+from ..format.generated.blocks import BSFadeNode, BSMultiBoundNode, BSOrderedNode, NiNode
 from .armature_props import apply_bind_matrix_to_props
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from nifblend.io.block_table import BlockTable
+    from ..io.block_table import BlockTable
 
 
 __all__ = [
@@ -53,6 +52,7 @@ __all__ = [
     "armature_data_to_blender",
     "compute_world_transforms",
     "import_armature",
+    "is_armature_node",
     "ninode_tree_to_armature_data",
     "node_local_matrix",
     "world_matrix_to_trs",
@@ -108,6 +108,11 @@ class ArmatureData:
 # ---- block tree → ArmatureData -------------------------------------------
 
 
+def is_armature_node(block: object) -> bool:
+    """Recognize supported bone nodes despite flattened generated inheritance."""
+    return isinstance(block, NiNode | BSFadeNode | BSMultiBoundNode | BSOrderedNode)
+
+
 def ninode_tree_to_armature_data(
     table: BlockTable,
     root_index: int,
@@ -128,7 +133,7 @@ def ninode_tree_to_armature_data(
     graph.
     """
     root_block = table.blocks[root_index]
-    if not isinstance(root_block, NiNode):
+    if not is_armature_node(root_block):
         raise TypeError(f"block {root_index} is {type(root_block).__name__}, not NiNode")
     armature_name = name if name is not None else _resolve_name(root_block, table)
     armature = ArmatureData(name=armature_name)
@@ -188,6 +193,7 @@ def armature_data_to_blender(
     *,
     bpy: Any = None,
     context: Any = None,
+    minimum_bone_length: float = 0.0,
 ) -> Any:
     """Materialise ``data`` as a Blender Armature Object.
 
@@ -195,6 +201,8 @@ def armature_data_to_blender(
     production callers leave it as ``None`` and we import the real
     ``bpy`` lazily. ``context`` is forwarded to the Blender mode-switch
     operator; when ``None`` we fall back to ``bpy.context``.
+    ``minimum_bone_length`` prevents near-coincident tails from losing
+    orientation to float32 rounding, without moving bone heads.
 
     The Blender armature is built in three phases:
 
@@ -202,11 +210,13 @@ def armature_data_to_blender(
     2. Enter ``EDIT`` mode and add one EditBone per :class:`BoneData`,
        laid out from the world matrix (head = world translation;
        tail = head + length x world Y-axis; length = distance to first
-       child or :data:`DEFAULT_BONE_LENGTH`).
+    child or :data:`DEFAULT_BONE_LENGTH`; roll aligned to the world Z-axis).
     3. Leave edit mode and stamp the local 4x4 onto each
        :class:`bpy.types.Bone`'s ``nifblend`` PropertyGroup so the
        lossy edit-bone reduction is always recoverable.
     """
+    if not math.isfinite(minimum_bone_length) or minimum_bone_length < 0:
+        raise ValueError("Minimum bone length must be finite and nonnegative")
     if bpy is None:
         import bpy as bpy  # (lazy import; keep name local)
 
@@ -232,12 +242,14 @@ def armature_data_to_blender(
         y_axis = bone.world_matrix[:3, 1]
         norm = float(np.linalg.norm(y_axis))
         direction = np.array([0.0, 0.0, 1.0], dtype=np.float32) if norm < 1e-8 else y_axis / norm
-        length = bone_lengths[i]
+        length = max(bone_lengths[i], minimum_bone_length)
         tail = head + direction * length
         eb.head = (float(head[0]), float(head[1]), float(head[2]))
         eb.tail = (float(tail[0]), float(tail[1]), float(tail[2]))
         if bone.parent >= 0:
             eb.parent = edit_bone_handles[bone.parent]
+        if hasattr(eb, "align_roll"):
+            eb.align_roll(tuple(float(component) for component in bone.world_matrix[:3, 2]))
         edit_bone_handles.append(eb)
     _exit_edit_mode(bpy, context)
 
@@ -399,7 +411,7 @@ def world_matrix_to_trs(
 
     Returns ``(location_xyz, euler_xyz_radians, uniform_scale)``.
     """
-    from nifblend.bridge.animation_in import quaternion_stream_to_euler_streams
+    from .animation_in import quaternion_stream_to_euler_streams
 
     rot_scale = matrix[:3, :3].astype(np.float64, copy=False)
     det = float(np.linalg.det(rot_scale))
@@ -413,15 +425,15 @@ def world_matrix_to_trs(
     return location, euler, float(scale)
 
 
-def _ninode_children(block: NiNode, table: BlockTable) -> list[int]:
-    """Return the indices of ``block``'s children that are NiNode subclasses."""
+def _ninode_children(block: NiNode | BSFadeNode, table: BlockTable) -> list[int]:
+    """Return child indices whose blocks are supported armature nodes."""
     out: list[int] = []
     for ref in block.children or []:
         idx = int(ref)
         if idx < 0 or idx == 0xFFFFFFFF or idx >= len(table.blocks):
             continue
         child = table.blocks[idx]
-        if isinstance(child, NiNode):
+        if is_armature_node(child):
             out.append(idx)
     return out
 

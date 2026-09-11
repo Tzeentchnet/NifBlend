@@ -36,6 +36,9 @@ class ReadContext:
     field declares `template="Vector3"` the codegen pushes ``"Vector3"``
     around the nested read; the inner ``#T#``-typed fields then dispatch
     on ``ctx.template`` to pick the right primitive / Compound reader.
+
+    `strings` holds raw header string-table contents for conditional layouts.
+    The file reader populates it; the file writer refreshes it before blocks.
     """
 
     version: int = 0
@@ -43,6 +46,20 @@ class ReadContext:
     bs_version: int = 0
     args: list[Any] = field(default_factory=list)
     templates: list[str] = field(default_factory=list)
+    strings: list[bytes] = field(default_factory=list)
+
+    def string_has_value(self, value: Any) -> bool:
+        """Resolve a schema string's contents for conditional record layouts."""
+        if self.version <= 0x14000005:
+            return value.string is not None and bool(value.string.value)
+        index = value.index
+        if index in (-1, 0xFFFFFFFF):
+            return False
+        if not 0 <= index < len(self.strings):
+            raise ValueError(
+                f"string table index {index} out of range for {len(self.strings)} entries"
+            )
+        return bool(self.strings[index])
 
     @property
     def arg(self) -> Any:

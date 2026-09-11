@@ -10,7 +10,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty
 from bpy.types import Operator
 
-from nifblend.bridge.utilities import (
+from ..bridge.utilities import (
     BETHESDA_UNIT_TO_BLENDER,
     DEFAULT_MERGE_DISTANCE,
     fit_clip_distance,

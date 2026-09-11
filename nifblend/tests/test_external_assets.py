@@ -60,6 +60,21 @@ def test_prefs_resolver_case_insensitive_match(tmp_path: Path) -> None:
     assert Path(found).resolve() == target.resolve()
 
 
+@pytest.mark.parametrize("mode", ["STRICT", "CASE_INSENSITIVE"])
+def test_prefs_resolver_extensionless_mesh_reference(tmp_path, mode):
+    target = tmp_path / "TestNifFile_SF.mesh"
+    target.write_bytes(b"mesh")
+    resolver = PrefsExternalAssetResolver(data_root=str(tmp_path), mode=mode)
+    assert resolver.resolve_mesh("TestNifFile_SF") == target
+    assert resolver.resolve_mesh("TestNifFile_SF.mesh") == target
+    assert resolver.resolve_mesh("") is None
+    assert resolver.resolve_material("TestNifFile_SF") is None
+    assert resolver.resolve_mesh("TestNifFile_SF.nif") is None
+    exact = tmp_path / "TestNifFile_SF"
+    exact.write_bytes(b"exact")
+    assert resolver.resolve_mesh("TestNifFile_SF") == exact
+
+
 def test_prefs_resolver_strict_mode_requires_exact_path(tmp_path: Path) -> None:
     target = tmp_path / "meshes" / "foo.mesh"
     target.parent.mkdir(parents=True)

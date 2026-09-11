@@ -12,15 +12,47 @@ from __future__ import annotations
 import io
 import os
 import struct
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from types import TracebackType
 from typing import BinaryIO, Final
 
-__all__ = ["NifWriter", "open_nif_writer"]
+__all__ = ["NifWriter", "atomic_binary_writer", "open_nif_writer"]
 
 
 _DEFAULT_BUFFER: Final[int] = 1 << 20
 _U32 = struct.Struct("<I")
+
+
+@contextmanager
+def atomic_binary_writer(
+    target: str | os.PathLike[str], *, overwrite: bool = True
+) -> Iterator[BinaryIO]:
+    """Publish a flushed, closed sibling file only after serialization succeeds.
+
+    The parent directory must exist. With overwrite disabled, publication uses
+    an exclusive hard link, so a destination created concurrently is preserved.
+    Filesystems without hard-link support fail without publishing the file.
+    """
+    path = Path(target)
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False
+        ) as stream:
+            temporary_path = Path(stream.name)
+            yield stream
+            stream.flush()
+            os.fsync(stream.fileno())
+        if overwrite:
+            os.replace(temporary_path, path)
+        else:
+            os.link(temporary_path, path)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
 
 
 class NifWriter:

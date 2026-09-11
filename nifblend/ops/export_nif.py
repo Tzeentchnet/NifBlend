@@ -34,32 +34,37 @@ from bpy.props import StringProperty
 from bpy.types import Operator
 from bpy_extras.io_utils import ExportHelper
 
-from nifblend.bridge.armature_out import (
+from ..bridge.armature_in import node_local_matrix
+from ..bridge.armature_out import (
     build_ni_skin_data,
     build_ni_skin_instance,
     build_ninode_tree,
+    build_sse_skin_partition,
+    matrix_to_nif_transform,
 )
-from nifblend.bridge.material_out import (
+from ..bridge.material_out import (
     build_alpha_property,
     build_texture_set,
     export_material,
     material_data_from_blender,
 )
-from nifblend.bridge.mesh_out import mesh_data_from_blender, mesh_data_to_bstrishape
-from nifblend.bridge.skin_in import SkinData, skin_data_from_vertex_groups
-from nifblend.format.base import ReadContext
-from nifblend.format.generated.structs import (
+from ..bridge.mesh_out import mesh_data_from_blender, mesh_data_to_bstrishape
+from ..bridge.skin_in import SkinData, skin_data_from_vertex_groups
+from ..format.base import ReadContext
+from ..format.generated.structs import (
     BSStreamHeader,
     ExportString,
     Footer,
     Header,
     Matrix33,
+    NiTransform,
     SizedString,
     Vector3,
 )
-from nifblend.format.generated.structs import string as nif_string
-from nifblend.format.versions import pack_version
-from nifblend.io.block_table import BlockTable, write_nif
+from ..format.generated.structs import string as nif_string
+from ..format.versions import pack_version
+from ..io.block_table import BlockTable, write_nif
+from ..io.writer import atomic_binary_writer
 
 __all__ = ["NIFBLEND_OT_export_nif", "build_export_table"]
 
@@ -234,6 +239,10 @@ def _sparse_skin_to_dense(
         top = pairs[:4]
         total = sum(w for _, w in top) or 1.0
         for slot, (b, w) in enumerate(top):
+            if not 0 <= b <= 255:
+                raise ValueError("SSE vertex bone indices must be in the range 0..255")
+            if not math.isfinite(w) or not math.isfinite(total):
+                raise ValueError("Skin weights must be finite")
             dense_idx[v, slot] = b
             dense_wt[v, slot] = w / total
 
@@ -259,6 +268,19 @@ def _find_armature(obj: Any) -> Any | None:
 # ---- main orchestrator -----------------------------------------------------
 
 
+def _object_bind_world_matrix(obj: Any) -> npt.NDArray[np.float64]:
+    """Read Blender's composed object matrix, with a TRS fallback for minimal callers."""
+    if hasattr(obj, "matrix_world"):
+        return np.asarray(obj.matrix_world, dtype=np.float64)
+    translation, rotation, _scale = object_transform_to_shape_trs(obj)
+    local = node_local_matrix(
+        NiTransform(translation=translation, rotation=rotation, scale=1.0)
+    ).astype(np.float64)
+    local[:3, :3] *= np.asarray(getattr(obj, "scale", (1, 1, 1)))
+    parent = getattr(obj, "parent", None)
+    return _object_bind_world_matrix(parent) @ local if parent is not None else local
+
+
 def build_export_table(objects: list[Any]) -> BlockTable:
     """Build a complete, ready-to-write SSE-shaped :class:`BlockTable`.
 
@@ -275,8 +297,7 @@ def build_export_table(objects: list[Any]) -> BlockTable:
     strings = _StringTable()
     blocks: list[Any] = []
     roots: list[int] = []
-    # id(armature_obj) -> (root_block_index, {bone_name: block_index})
-    armature_cache: dict[int, tuple[int, dict[str, int]]] = {}
+    armature_cache: dict[int, tuple[int, dict[str, int], dict[str, npt.NDArray[np.float64]]]] = {}
 
     for obj in objects:
         if getattr(obj, "type", None) != "MESH":
@@ -285,14 +306,31 @@ def build_export_table(objects: list[Any]) -> BlockTable:
         armature_obj = _find_armature(obj)
         skeleton_root_index = _NULL_BLOCK_REF
         bone_index_by_name: dict[str, int] = {}
+        bone_world_by_name: dict[str, npt.NDArray[np.float64]] = {}
         if armature_obj is not None:
             key = id(armature_obj)
             if key not in armature_cache:
                 built = build_ninode_tree(armature_obj)
+                if sum(bone.parent_index == -1 for bone in built) > 1:
+                    raise ValueError("SSE armature export requires a single root bone")
+                armature_world = _object_bind_world_matrix(armature_obj)
+                bone_world_matrices = []
                 offset = len(blocks)
                 root_index = _NULL_BLOCK_REF
                 for i, bn in enumerate(built):
                     node = bn.block
+                    parent_world = (
+                        armature_world
+                        if bn.parent_index == -1
+                        else bone_world_matrices[bn.parent_index]
+                    )
+                    bone_world = parent_world @ node_local_matrix(node)
+                    world_transform = matrix_to_nif_transform(bone_world)
+                    bone_world_matrices.append(bone_world)
+                    if bn.parent_index == -1:
+                        node.translation = world_transform.translation
+                        node.rotation = world_transform.rotation
+                        node.scale = world_transform.scale
                     node.name = nif_string(index=strings.add(bn.name))
                     node.children = [c + offset for c in node.children]
                     node.num_children = len(node.children)
@@ -300,12 +338,20 @@ def build_export_table(objects: list[Any]) -> BlockTable:
                     if bn.parent_index == -1 and root_index == _NULL_BLOCK_REF:
                         root_index = offset + i
                 name_map = {bn.name: offset + i for i, bn in enumerate(built)}
-                armature_cache[key] = (root_index, name_map)
+                world_map = {
+                    bone.name: matrix
+                    for bone, matrix in zip(built, bone_world_matrices, strict=True)
+                }
+                armature_cache[key] = (root_index, name_map, world_map)
                 if root_index != _NULL_BLOCK_REF:
                     roots.append(root_index)
-            skeleton_root_index, bone_index_by_name = armature_cache[key]
+            skeleton_root_index, bone_index_by_name, bone_world_by_name = armature_cache[key]
 
         mesh_data = mesh_data_from_blender(obj.data, name=obj.name)
+        mesh_world = None
+        if bone_index_by_name:
+            mesh_world = _object_bind_world_matrix(obj)
+            matrix_to_nif_transform(mesh_world)
 
         # Material (shader property + optional texture set + optional alpha).
         shader_ref = _NULL_BLOCK_REF
@@ -330,9 +376,6 @@ def build_export_table(objects: list[Any]) -> BlockTable:
                 alpha_ref = len(blocks)
                 blocks.append(alpha_block)
 
-        # Skin: bake dense per-vertex weights into the shape's own vertex
-        # data, plus a classic-shaped NiSkinData + NiSkinInstance so tools
-        # that expect them still find a well-formed skin chain.
         skin_ref = _NULL_BLOCK_REF
         if armature_obj is not None and bone_index_by_name:
             bone_names = list(bone_index_by_name.keys())
@@ -342,7 +385,24 @@ def build_export_table(objects: list[Any]) -> BlockTable:
                 mesh_data.bone_indices = dense_idx
                 mesh_data.bone_weights = dense_wt
 
-                data_block = build_ni_skin_data(skin)
+                vertex_rows, weight_slots = np.nonzero(dense_wt > 0)
+                skin = SkinData(
+                    bone_names=skin.bone_names,
+                    vertex_indices=vertex_rows.astype(np.uint32),
+                    bone_indices=dense_idx[vertex_rows, weight_slots].astype(np.uint32),
+                    weights=dense_wt[vertex_rows, weight_slots],
+                )
+                data_block = build_ni_skin_data(
+                    skin,
+                    positions=mesh_data.positions,
+                    skin_transform=matrix_to_nif_transform(np.linalg.inv(mesh_world)),
+                    bone_transforms=[
+                        matrix_to_nif_transform(
+                            np.linalg.solve(bone_world_by_name[name], mesh_world)
+                        )
+                        for name in skin.bone_names
+                    ],
+                )
                 data_ref = len(blocks)
                 blocks.append(data_block)
 
@@ -359,20 +419,30 @@ def build_export_table(objects: list[Any]) -> BlockTable:
 
         # Geometry + transform.
         name_idx = strings.add(obj.name)
-        # full_precision=True: works around the pre-existing half-precision
-        # BSVertexData(SSE) codec bug documented in
-        # docs/REVIEW_2026-07.md finding 9 (the per-record read path
-        # ignores the descriptor's full-precision flag and always reads a
-        # full Vector3, corrupting every default-mode round-trip). Revert
-        # to the smaller half-precision default once that codegen fix lands.
         shape_block = mesh_data_to_bstrishape(mesh_data, name_index=name_idx, full_precision=True)
         translation, rotation, scale = object_transform_to_shape_trs(obj)
         shape_block.translation = translation
         shape_block.rotation = rotation
         shape_block.scale = scale
+        if mesh_world is not None:
+            root_world = node_local_matrix(blocks[skeleton_root_index])
+            shape_transform = matrix_to_nif_transform(np.linalg.solve(root_world, mesh_world))
+            shape_block.translation = shape_transform.translation
+            shape_block.rotation = shape_transform.rotation
+            shape_block.scale = shape_transform.scale
         shape_block.shader_property = shader_ref
         shape_block.alpha_property = alpha_ref
         shape_block.skin = skin_ref
+
+        if skin_ref != _NULL_BLOCK_REF:
+            partition = build_sse_skin_partition(skin, shape_block)
+            blocks[skin_ref].skin_partition = len(blocks)
+            blocks.append(partition)
+            shape_block.vertex_data = []
+            shape_block.triangles = []
+            shape_block.num_vertices = 0
+            shape_block.num_triangles = 0
+            shape_block.data_size = 0
 
         shape_index = len(blocks)
         blocks.append(shape_block)
@@ -408,10 +478,9 @@ class NIFBLEND_OT_export_nif(Operator, ExportHelper):
             self.report({"WARNING"}, "Select at least one mesh object to export")
             return {"CANCELLED"}
 
-        table = build_export_table(meshes)
-
         try:
-            with open(self.filepath, "wb") as fh:
+            table = build_export_table(meshes)
+            with atomic_binary_writer(self.filepath) as fh:
                 write_nif(fh, table)
         except Exception as exc:  # - surface any write error to the user
             self.report({"ERROR"}, f"Failed to write {self.filepath!r}: {exc}")

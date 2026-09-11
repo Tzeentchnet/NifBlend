@@ -39,6 +39,7 @@ from typing import Any
 import bpy
 
 from .material_in import MaterialData
+from .mesh_props import _from_rna_uint32, _to_rna_int32
 
 __all__ = [
     "PROP_ATTR",
@@ -60,10 +61,9 @@ PROP_ATTR = "nifblend"
 # Field tables driving the apply/read helpers. Keeping them as plain
 # tuples (rather than introspecting the PropertyGroup) means the helpers
 # work just as well against a SimpleNamespace fake in unit tests.
+_UINT32_FIELDS: tuple[str, ...] = ("shader_flags_1", "shader_flags_2")
 _INT_FIELDS: tuple[str, ...] = (
     "shader_type",
-    "shader_flags_1",
-    "shader_flags_2",
     "alpha_threshold",
     "pp_flags",
     "texture_clamp_mode",
@@ -130,15 +130,13 @@ class NifBlendMaterialProperties(bpy.types.PropertyGroup):
     )
     shader_flags_1: bpy.props.IntProperty(  # type: ignore[valid-type]
         name="Shader Flags 1",
-        description="Raw SkyrimShaderPropertyFlags1 bitfield (preserved verbatim)",
+        description="SkyrimShaderPropertyFlags1 bits stored as a signed 32-bit value",
         default=0,
-        subtype="UNSIGNED",
     )
     shader_flags_2: bpy.props.IntProperty(  # type: ignore[valid-type]
         name="Shader Flags 2",
-        description="Raw SkyrimShaderPropertyFlags2 bitfield (preserved verbatim)",
+        description="SkyrimShaderPropertyFlags2 bits stored as a signed 32-bit value",
         default=0,
-        subtype="UNSIGNED",
     )
     alpha_threshold: bpy.props.IntProperty(  # type: ignore[valid-type]
         name="Alpha Threshold",
@@ -303,6 +301,11 @@ def apply_material_data_to_props(mat: Any, data: MaterialData) -> None:
     if props is None:
         return
 
+    flag_values = {
+        field_name: _to_rna_int32(getattr(data, field_name)) for field_name in _UINT32_FIELDS
+    }
+    for field_name, value in flag_values.items():
+        _set_attr(props, field_name, value)
     for f in _INT_FIELDS:
         _set_attr(props, f, int(getattr(data, f)))
     for f in _FLOAT_FIELDS:
@@ -332,6 +335,10 @@ def read_material_data_from_props(mat: Any, data: MaterialData) -> None:
     if props is None:
         return
 
+    for field_name in _UINT32_FIELDS:
+        value = _get_attr(props, field_name)
+        if value is not None:
+            setattr(data, field_name, _from_rna_uint32(value))
     for f in _INT_FIELDS:
         v = _get_attr(props, f)
         if v is not None:

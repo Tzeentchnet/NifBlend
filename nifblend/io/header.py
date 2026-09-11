@@ -29,14 +29,14 @@ from __future__ import annotations
 import re
 from typing import IO, Final
 
-from nifblend.format.base import ReadContext
-from nifblend.format.generated.structs import (
+from ..format.base import ReadContext
+from ..format.generated.structs import (
     BSStreamHeader,
     ByteArray,
     Header,
     SizedString,
 )
-from nifblend.format.primitives import (
+from ..format.primitives import (
     read_array_u32,
     read_u8,
     read_u16,
@@ -46,7 +46,7 @@ from nifblend.format.primitives import (
     write_u16,
     write_u32,
 )
-from nifblend.format.versions import pack_version, unpack_version
+from ..format.versions import pack_version, unpack_version
 
 __all__ = [
     "MAX_MAGIC_BYTES",
@@ -187,6 +187,7 @@ def read_nif_header(stream: IO[bytes]) -> tuple[Header, ReadContext]:
         h.num_strings = read_u32(stream)
         h.max_string_length = read_u32(stream)
         h.strings = [SizedString.read(stream, ctx) for _ in range(h.num_strings)]
+        ctx.strings = [bytes(value.value) for value in h.strings]
 
     if ctx.version >= pack_version(5, 0, 0, 6):
         h.num_groups = read_u32(stream)

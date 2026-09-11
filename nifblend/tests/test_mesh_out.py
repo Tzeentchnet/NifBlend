@@ -242,6 +242,9 @@ def test_to_bstrishape_sets_descriptor_and_counts() -> None:
     assert blk.alpha_property == -1
     assert blk.vertex_desc is not None
     assert blk.vertex_desc.vertex_attributes == (0x001 | 0x008)
+    assert blk.vertex_desc.vertex_data_size == 5
+    assert blk.vertex_desc.normal_offset == 4
+    assert blk.data_size == 3 * 20 + 6
     assert blk.bounding_sphere is not None
     # 3 vertices forming a right triangle in the XY plane → centre on the
     # midpoint of the longest edge, radius half its length.
@@ -295,7 +298,8 @@ def _sse_header() -> tuple[Header, ReadContext]:
     return h, ReadContext(version=h.version, user_version=h.user_version, bs_version=100)
 
 
-def test_bstrishape_full_binary_round_trip() -> None:
+@pytest.mark.parametrize("full_precision", [False, True])
+def test_bstrishape_full_binary_round_trip(full_precision: bool) -> None:
     """Build a BSTriShape via the bridge, write it through write_nif, read it
     back, and verify every per-vertex attribute survives."""
     from nifblend.bridge.mesh_in import MeshData
@@ -314,9 +318,15 @@ def test_bstrishape_full_binary_round_trip() -> None:
             dtype=np.float32,
         ),
     )
-    blk = mesh_data_to_bstrishape(data, full_precision=True)
+    blk = mesh_data_to_bstrishape(data, full_precision=full_precision)
     header, ctx = _sse_header()
     table = BlockTable(header=header, blocks=[blk], footer=Footer(), ctx=ctx)
+
+    assert blk.data_size == 3 * 28 + 6
+    assert blk.vertex_desc.vertex_data_size == 7
+    assert blk.vertex_desc.uv1_offset == 4
+    assert blk.vertex_desc.normal_offset == 5
+    assert blk.vertex_desc.color_offset == 6
 
     sink = io.BytesIO()
     write_nif(sink, table)
@@ -331,7 +341,7 @@ def test_bstrishape_full_binary_round_trip() -> None:
     assert rt_block.vertex_desc is not None
     # Same vertex_attributes survives the bitfield encode/decode.
     assert rt_block.vertex_desc.vertex_attributes == (
-        0x001 | 0x002 | 0x008 | 0x020 | 0x400
+        0x001 | 0x002 | 0x008 | 0x020 | (0x400 if full_precision else 0)
     )
 
     # Decode back to MeshData and compare.

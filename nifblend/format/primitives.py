@@ -135,10 +135,9 @@ def read_f16(stream: IO[bytes]) -> float:
     return _S_F16.unpack(stream.read(2))[0]
 
 
-def read_bool(stream: IO[bytes]) -> bool:
-    # NIF `bool` is one byte from version 4.1+, four bytes before. The codegen
-    # selects the right reader based on header version; this is the modern path.
-    return stream.read(1) != b"\x00"
+def read_bool(stream: IO[bytes], *, version: int = 0x04010001) -> bool:
+    """Read a four-byte boolean through 4.0.0.2, otherwise one byte."""
+    return bool(read_u32(stream) if version <= 0x04000002 else read_u8(stream))
 
 
 def write_u8(stream: IO[bytes], v: int) -> None:
@@ -181,8 +180,12 @@ def write_f16(stream: IO[bytes], v: float) -> None:
     stream.write(_S_F16.pack(v))
 
 
-def write_bool(stream: IO[bytes], v: bool) -> None:
-    stream.write(b"\x01" if v else b"\x00")
+def write_bool(stream: IO[bytes], v: bool, *, version: int = 0x04010001) -> None:
+    """Write a four-byte boolean through 4.0.0.2, otherwise one byte."""
+    if version <= 0x04000002:
+        write_u32(stream, int(bool(v)))
+    else:
+        write_u8(stream, int(bool(v)))
 
 
 # ---- bulk arrays (numpy fast paths) ---------------------------------------

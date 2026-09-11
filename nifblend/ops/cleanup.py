@@ -11,7 +11,7 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, StringProperty
 from bpy.types import Operator
 
-from nifblend.bridge.cleanup import (
+from ..bridge.cleanup import (
     DEFAULT_COLLISION_PATTERNS,
     group_objects_by_material_base,
     matches_collision_pattern,

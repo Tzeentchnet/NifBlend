@@ -42,7 +42,7 @@ from typing import Any
 
 import bpy
 
-from nifblend.format.generated.enums import CycleType
+from ..format.generated.enums import CycleType
 
 __all__ = [
     "ACTION_FIELDS",

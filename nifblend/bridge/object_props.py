@@ -15,7 +15,7 @@ from typing import Any
 
 import bpy
 
-from nifblend.format.versions import GameProfile
+from ..format.versions import GameProfile
 
 __all__ = [
     "PROP_ATTR",

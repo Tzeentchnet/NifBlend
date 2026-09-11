@@ -38,7 +38,7 @@ from __future__ import annotations
 import keyword
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from io import StringIO
 
 from .cond_compiler import (
@@ -103,6 +103,14 @@ class _PrimSpec:
     array_reader: str | None = None  # bulk numpy reader, e.g. 'read_array_u32'
     array_writer: str | None = None
     default: str = "0"
+
+    def read_call(self) -> str:
+        version_arg = ", version=ctx.version" if self.py_type == "bool" else ""
+        return f"{self.reader}(stream{version_arg})"
+
+    def write_call(self, value: str) -> str:
+        version_arg = ", version=ctx.version" if self.py_type == "bool" else ""
+        return f"{self.writer}(stream, {value}{version_arg})"
 
 
 # Schema basic name → primitive spec. Anything not listed falls back to
@@ -258,11 +266,11 @@ DO NOT EDIT — regenerate via `python -m tools.codegen`.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import IO
 
-from nifblend.format.base import Compound, ReadContext
-from nifblend.format.primitives import (
+from ..base import Compound, ReadContext
+from ..primitives import (
     read_u8,
     read_u16,
     read_u32,
@@ -300,14 +308,24 @@ def _emit_bitfield(bf: BitField) -> str:
         buf.write("    raw: int = 0\n")
         buf.write(_emit_bitfield_rw(cls, storage, bf, simple=True))
         return buf.getvalue()
+    covered_mask = 0
     for m in bf.members:
         buf.write(f"    {_snake(m.name)}: int = 0\n")
-    buf.write(_emit_bitfield_rw(cls, storage, bf, simple=False))
+        covered_mask |= ((1 << m.width) - 1) << m.pos
+    unknown_mask = ((1 << storage[2]) - 1) & ~covered_mask if storage else 0
+    if unknown_mask:
+        buf.write("    _unknown_bits: int = field(default=0, repr=False, kw_only=True)\n")
+    buf.write(_emit_bitfield_rw(cls, storage, bf, simple=False, unknown_mask=unknown_mask))
     return buf.getvalue()
 
 
 def _emit_bitfield_rw(
-    cls: str, storage: tuple[str, str, int] | None, bf: BitField, *, simple: bool
+    cls: str,
+    storage: tuple[str, str, int] | None,
+    bf: BitField,
+    *,
+    simple: bool,
+    unknown_mask: int = 0,
 ) -> str:
     if storage is None:
         return (
@@ -315,6 +333,7 @@ def _emit_bitfield_rw(
             f"{bf.storage!r}; bitfield read/write unavailable.\n"
         )
     reader, writer, _ = storage
+    initial_raw = f"self._unknown_bits & 0x{unknown_mask:X}" if unknown_mask else "0"
     buf = StringIO()
     buf.write("\n    @classmethod\n")
     buf.write(f"    def read(cls, stream: IO[bytes], ctx: ReadContext) -> {cls}:\n")
@@ -326,12 +345,14 @@ def _emit_bitfield_rw(
         for m in bf.members:
             mask = (1 << m.width) - 1
             buf.write(f"            {_snake(m.name)}=(raw >> {m.pos}) & 0x{mask:X},\n")
+        if unknown_mask:
+            buf.write(f"            _unknown_bits=raw & 0x{unknown_mask:X},\n")
         buf.write("        )\n\n")
     buf.write("    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:\n")
     if simple:
         buf.write(f"        {writer}(stream, self.raw)\n")
     else:
-        buf.write("        raw = 0\n")
+        buf.write(f"        raw = {initial_raw}\n")
         for m in bf.members:
             mask = (1 << m.width) - 1
             buf.write(f"        raw |= (self.{_snake(m.name)} & 0x{mask:X}) << {m.pos}\n")
@@ -343,7 +364,7 @@ def _emit_bitfield_rw(
     if simple:
         buf.write("        return int(self.raw)\n")
     else:
-        buf.write("        raw = 0\n")
+        buf.write(f"        raw = {initial_raw}\n")
         for m in bf.members:
             mask = (1 << m.width) - 1
             buf.write(f"        raw |= (self.{_snake(m.name)} & 0x{mask:X}) << {m.pos}\n")
@@ -379,8 +400,8 @@ from typing import IO, Any
 import numpy as np
 import numpy.typing as npt
 
-from nifblend.format.base import Compound, ReadContext
-from nifblend.format.primitives import (
+from ..base import Compound, ReadContext
+from ..primitives import (
     read_array_f32,
     read_array_u16,
     read_array_u32,
@@ -416,7 +437,7 @@ from nifblend.format.primitives import (
     write_vec2_array,
     write_vec3_array,
 )
-from nifblend.format.versions import pack_version
+from ..versions import pack_version
 
 __all__ = {all_list!r}
 '''
@@ -435,8 +456,8 @@ from typing import IO, Any
 import numpy as np
 import numpy.typing as npt
 
-from nifblend.format.base import Block, ReadContext
-from nifblend.format.primitives import (
+from ..base import Block, ReadContext
+from ..primitives import (
     read_array_f32,
     read_array_u16,
     read_array_u32,
@@ -472,7 +493,7 @@ from nifblend.format.primitives import (
     write_vec2_array,
     write_vec3_array,
 )
-from nifblend.format.versions import pack_version
+from ..versions import pack_version
 
 __all__ = {all_list!r}
 '''
@@ -535,17 +556,37 @@ def _make_resolver(field_names: set[str]) -> FieldResolver:
 
 
 def _flatten_fields(name: str, schema: Schema) -> list[Field]:
-    """Walk inheritance chain root-first and return concatenated field list."""
+    """Flatten inherited fields applicable to this block and its ancestors."""
+    return [
+        schema_field for _, fields in _block_field_groups(name, schema) for schema_field in fields
+    ]
+
+
+def _block_field_groups(name: str, schema: Schema) -> list[tuple[NifObject, list[Field]]]:
     chain: list[NifObject] = []
     cur: NifObject | None = schema.niobjects.get(name)
     while cur is not None:
         chain.append(cur)
         cur = schema.niobjects.get(cur.inherit) if cur.inherit else None
     chain.reverse()
-    out: list[Field] = []
+    ancestors = {node.name for node in chain}
+    groups: list[tuple[NifObject, list[Field]]] = []
     for nio in chain:
-        out.extend(nio.fields)
-    return out
+        fields: list[Field] = []
+        for schema_field in nio.fields:
+            if schema_field.only_t is not None and schema_field.only_t not in ancestors:
+                continue
+            if schema_field.exclude_t is not None and schema_field.exclude_t in ancestors:
+                continue
+            if (nio.name, schema_field.name, schema_field.type) == (
+                "NiBoolInterpolator",
+                "Value",
+                "bool",
+            ):
+                schema_field = replace(schema_field, type="byte")
+            fields.append(schema_field)
+        groups.append((nio, fields))
+    return groups
 
 
 def _field_py_default(f: Field, ctx: _EmitContext) -> str:
@@ -621,7 +662,8 @@ def _format_docstring(text: str) -> str:
     Schema XML preserves indentation/trailing whitespace inside ``<doc>`` tags;
     we rstrip every line so emitted docstrings don't trip W291.
     """
-    return "\n".join(line.rstrip() for line in text.splitlines())
+    normalized = "\n".join(line.rstrip() for line in text.splitlines())
+    return normalized.replace("\\", "\\\\").replace('"', '\\"')
 
 
 _INT_LITERAL_RE = re.compile(r"^-?\d+$")
@@ -840,7 +882,7 @@ def _emit_field_read_body(f: Field, ctx: _EmitContext, indent: str) -> str:
         spec = _PRIMITIVES.get(f.type)
         if spec is None:
             return f"{indent}# CODEGEN-TODO: unsupported basic type {f.type!r} for {f.name!r}\n"
-        return f"{indent}{attr} = {spec.reader}(stream)\n"
+        return f"{indent}{attr} = {spec.read_call()}\n"
 
     if type_kind in ("enum", "bitflags"):
         # Storage size determines reader. Look up storage from schema.
@@ -885,7 +927,7 @@ def _emit_array_read(f: Field, ctx: _EmitContext, indent: str, attr: str, type_k
             return f"{indent}{attr} = {spec.array_reader}(stream, {_wrap_int(length_expr)})\n"
         if spec is not None:
             return (
-                f"{indent}{attr} = [{spec.reader}(stream) "
+                f"{indent}{attr} = [{spec.read_call()} "
                 f"for _ in range({_wrap_int(length_expr)})]\n"
             )
         return f"{indent}# CODEGEN-TODO: unsupported basic array type {f.type!r}\n"
@@ -974,7 +1016,7 @@ def _emit_jagged_read(
         if spec is not None and spec.array_reader is not None:
             row = f"{spec.array_reader}(stream, {inner_size})"
         elif spec is not None:
-            row = f"[{spec.reader}(stream) for _ in range({inner_size})]"
+            row = f"[{spec.read_call()} for _ in range({inner_size})]"
         else:
             return f"{indent}# CODEGEN-TODO: unsupported jagged basic type {f.type!r}\n"
         return f"{indent}{attr} = [{row} for {loop_var} in range({outer})]\n"
@@ -1033,7 +1075,7 @@ def _emit_jagged_write(f: Field, ctx: _EmitContext, indent: str, attr: str, type
         return (
             f"{indent}for __row in {attr}:\n"
             f"{indent}    for __v in __row:\n"
-            f"{indent}        {spec.writer}(stream, __v)\n"
+            f"{indent}        {spec.write_call('__v')}\n"
         )
 
     if type_kind in ("enum", "bitflags"):
@@ -1089,7 +1131,7 @@ def _emit_field_write_body(f: Field, ctx: _EmitContext, indent: str) -> str:
             if spec is not None and spec.array_writer is not None:
                 return f"{indent}{spec.array_writer}(stream, {attr})\n"
             if spec is not None:
-                return f"{indent}for __v in {attr}:\n{indent}    {spec.writer}(stream, __v)\n"
+                return f"{indent}for __v in {attr}:\n{indent}    {spec.write_call('__v')}\n"
             return f"{indent}# CODEGEN-TODO: unsupported basic array write {f.type!r}\n"
         if type_kind in ("enum", "bitflags"):
             writer = _enum_writer(f.type, ctx)
@@ -1122,7 +1164,7 @@ def _emit_field_write_body(f: Field, ctx: _EmitContext, indent: str) -> str:
         spec = _PRIMITIVES.get(f.type)
         if spec is None:
             return f"{indent}# CODEGEN-TODO: unsupported basic write {f.type!r}\n"
-        return f"{indent}{spec.writer}(stream, {attr})\n"
+        return f"{indent}{spec.write_call(attr)}\n"
 
     if type_kind in ("enum", "bitflags"):
         writer = _enum_writer(f.type, ctx)
@@ -1152,11 +1194,33 @@ def _emit_field_write_body(f: Field, ctx: _EmitContext, indent: str) -> str:
 
 def _emit_struct(s: Struct, ctx: _EmitContext, *, base: str) -> str:
     cls = _class_name(s.name)
+    wire_fields = (
+        sorted(s.fields, key=lambda schema_field: schema_field.name)
+        if s.name == "Matrix33"
+        else s.fields
+    )
+    if s.name == "BSMesh":
+        wire_fields = [
+            replace(schema_field, cond="#ARG# #EQ# 0")
+            if schema_field.name == "Mesh Path" else schema_field
+            for schema_field in wire_fields
+        ]
+    elif s.name == "BSMeshArray":
+        wire_fields = [
+            replace(schema_field, arg="#ARG# #BITAND# 512")
+            if schema_field.name == "Mesh" else schema_field
+            for schema_field in wire_fields
+        ]
+    description = (
+        "A 3x3 rotation matrix with row-major wire values; constructor order follows the schema."
+        if s.name == "Matrix33"
+        else s.docstring
+    )
     buf = StringIO()
     buf.write("\n\n@dataclass(slots=True)\n")
     buf.write(f"class {cls}({base}):\n")
-    if s.docstring:
-        buf.write(f'    """{_format_docstring(s.docstring)}"""\n\n')
+    if description:
+        buf.write(f'    """{_format_docstring(description)}"""\n\n')
     if not s.fields:
         buf.write("    pass\n")
         return buf.getvalue()
@@ -1167,22 +1231,35 @@ def _emit_struct(s: Struct, ctx: _EmitContext, *, base: str) -> str:
             buf.write(
                 f"    {_snake(f.name)}: {_field_py_type(f, ctx)} = {_field_py_default(f, ctx)}\n"
             )
+        if s.name == "BSMesh":
+            buf.write("    mesh_data: StarfieldMeshData | None = None\n")
         buf.write("\n    @classmethod\n")
         buf.write(f"    def read(cls, stream: IO[bytes], ctx: ReadContext) -> {cls}:\n")
         buf.write("        self = cls()\n")
-        for f in s.fields:
-            body = _emit_field_read(f, ctx, "        ")
+        for wire_field in wire_fields:
+            body = _emit_field_read(wire_field, ctx, "        ")
             buf.write(body)
+        if s.name == "BSMesh":
+            buf.write("        if ctx.arg:\n")
+            buf.write("            self.mesh_data = read_starfield_mesh(stream)\n")
+            buf.write("            if self.num_verts != len(self.mesh_data.positions) or self.indices_size != self.mesh_data.triangles.size:\n")
+            buf.write("                raise ValueError('Embedded mesh counts disagree with BSMesh header')\n")
         buf.write("        return self\n\n")
         buf.write("    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:\n")
+        if s.name == "BSMesh":
+            buf.write("        if ctx.arg and (self.mesh_data is None or self.num_verts != len(self.mesh_data.positions) or self.indices_size != self.mesh_data.triangles.size):\n")
+            buf.write("            raise ValueError('Missing embedded mesh or inconsistent BSMesh counts')\n")
         wrote_any = False
-        for f in s.fields:
-            body = _emit_field_write(f, ctx, "        ")
+        for wire_field in wire_fields:
+            body = _emit_field_write(wire_field, ctx, "        ")
             if body:
                 buf.write(body)
                 wrote_any = True
         if not wrote_any:
             buf.write("        return None\n")
+        if s.name == "BSMesh":
+            buf.write("        if ctx.arg:\n")
+            buf.write("            write_starfield_mesh(stream, self.mesh_data)\n")
     finally:
         ctx.container_arrays = prev_arrays
     return buf.getvalue()
@@ -1190,7 +1267,30 @@ def _emit_struct(s: Struct, ctx: _EmitContext, *, base: str) -> str:
 
 def _emit_block(n: NifObject, ctx: _EmitContext) -> str:
     cls = _class_name(n.name)
-    fields = _flatten_fields(n.name, ctx.schema)
+    field_groups = _block_field_groups(n.name, ctx.schema)
+    if n.name == "BSGeometry":
+        field_groups = [
+            (owner, [replace(schema_field, arg="Flags") if schema_field.name == "Meshes"
+                     else schema_field for schema_field in group])
+            for owner, group in field_groups
+        ]
+    fields = [schema_field for _, group in field_groups for schema_field in group]
+    field_types = {schema_field.name: schema_field.type for schema_field in fields}
+    resolver = _make_resolver(set(field_types))
+
+    def resolve_stop_field(name: str) -> str:
+        access = resolver(name)
+        if field_types.get(name) == "string":
+            return f"ctx.string_has_value({access})"
+        return access
+
+    wire_groups = [
+        (
+            ctx.expr.compile_cond(owner.stopcond, resolve_stop_field) if owner.stopcond else None,
+            group,
+        )
+        for owner, group in field_groups
+    ]
     buf = StringIO()
     buf.write("\n\n@dataclass(slots=True)\n")
     buf.write(f"class {cls}(Block):\n")
@@ -1209,17 +1309,24 @@ def _emit_block(n: NifObject, ctx: _EmitContext) -> str:
         buf.write("\n    @classmethod\n")
         buf.write(f"    def read(cls, stream: IO[bytes], ctx: ReadContext) -> {cls}:\n")
         buf.write("        self = cls()\n")
-        for f in fields:
-            body = _emit_field_read(f, ctx, "        ")
-            buf.write(body)
+        for stop_condition, group in wire_groups:
+            if stop_condition:
+                buf.write(f"        if {stop_condition}:\n            return self\n")
+            for f in group:
+                body = _emit_field_read(f, ctx, "        ")
+                buf.write(body)
         buf.write("        return self\n\n")
         buf.write("    def write(self, stream: IO[bytes], ctx: ReadContext) -> None:\n")
         wrote_any = False
-        for f in fields:
-            body = _emit_field_write(f, ctx, "        ")
-            if body:
-                buf.write(body)
+        for stop_condition, group in wire_groups:
+            if stop_condition:
+                buf.write(f"        if {stop_condition}:\n            return\n")
                 wrote_any = True
+            for f in group:
+                body = _emit_field_write(f, ctx, "        ")
+                if body:
+                    buf.write(body)
+                    wrote_any = True
         if not wrote_any:
             buf.write("        return None\n")
     finally:
@@ -1266,6 +1373,8 @@ def emit_all(schema: Schema, seeds: Iterable[str]) -> EmitResult:
     structs_src = StringIO()
     structs_all = sorted(_class_name(n) for n in structs_to_emit)
     structs_src.write(_STRUCT_HEADER.format(all_list=structs_all))
+    if "BSMesh" in closure:
+        structs_src.write("from ..starfield_mesh import StarfieldMeshData, read_starfield_mesh, write_starfield_mesh\n")
     # Emit referenced bitfield/enum/bitflags imports inline (already in
     # separate modules; cross-import here for type references).
     if bf_all or enum_all:

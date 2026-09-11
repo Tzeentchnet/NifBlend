@@ -7,7 +7,7 @@ Mirrors :mod:`nifblend.bridge.mesh_in`:
   Triangulates loop topology, gathers per-vertex normals/UVs/colors via
   ``foreach_get``, and re-flips the V coordinate back to NIF convention.
 * :func:`mesh_data_to_bstrishape` -- pure function that builds a
-  :class:`BSTriShape` block (and matching :class:`BSVertexData` records)
+    :class:`BSTriShape` block (and matching :class:`BSVertexDataSSE` records)
   from a :class:`MeshData` plus a target vertex-attribute flag set.
 
 The block is emitted with raw u32 references unset (``skin = -1``,
@@ -29,21 +29,19 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
-from nifblend.format.generated.bitfields import BSVertexDesc
-from nifblend.format.generated.blocks import BSTriShape
-from nifblend.format.generated.structs import (
+from ..format.generated.bitfields import BSVertexDesc
+from ..format.generated.blocks import BSTriShape
+from ..format.generated.structs import (
     ByteColor4,
     ByteVector3,
     HalfTexCoord,
-    HalfVector3,
     NiBound,
     Triangle,
     Vector3,
 )
-from nifblend.format.generated.structs import (
+from ..format.generated.structs import (
     string as nif_string,
 )
-
 from .mesh_in import MeshData
 
 __all__ = [
@@ -150,8 +148,8 @@ def vertex_attributes_for(data: MeshData, *, full_precision: bool = False) -> in
     """Derive a sensible ``BSVertexDesc.vertex_attributes`` from a MeshData.
 
     Always sets the vertex bit. Sets the optional bits that ``data`` actually
-    carries. ``full_precision`` toggles the SSE 0x400 flag (off by default so
-    exports default to half-precision, matching most SSE assets).
+    carries. ``full_precision`` toggles the 0x400 descriptor flag. SSE vertex
+    records always use 32-bit positions, even when this flag is unset.
     """
     flags = _VA_VERTEX
     if data.uv is not None:
@@ -177,14 +175,15 @@ def mesh_data_to_bstrishape(
 ) -> BSTriShape:
     """Build a :class:`BSTriShape` block from a :class:`MeshData`.
 
-    The block is configured for SSE-style output (BS version 100 by
-    default; pre-vertex-data field ordering is otherwise version-agnostic).
+    The block is configured for SSE output (BS version 100), with 32-bit
+    positions regardless of the ``full_precision`` descriptor flag. This
+    builder does not select a vertex layout for other game versions.
     Cross-references (``skin``, ``shader_property``, ``alpha_property``)
     are left as ``-1`` for the operator/bridge to patch.
     """
+    _validate_sse_mesh(data)
     n = data.positions.shape[0]
     desc_attrs = vertex_attributes_for(data, full_precision=full_precision)
-    full = bool(desc_attrs & _VA_FULL_PRECISION)
 
     blk = BSTriShape()
     blk.name = nif_string(index=name_index)
@@ -197,23 +196,15 @@ def mesh_data_to_bstrishape(
     blk.alpha_property = -1
     blk.bounding_sphere = _bounding_sphere(data.positions)
 
-    # BSVertexDesc carries both the offsets and the flags; we only set the
-    # attribute flags here. Offsets are not consumed by the round-trip
-    # readers (they're informational for the GPU), so leaving them zeroed is
-    # acceptable for v0.1.
-    blk.vertex_desc = BSVertexDesc(vertex_attributes=desc_attrs)
+    blk.vertex_desc = _sse_vertex_descriptor(desc_attrs)
 
     blk.num_vertices = n
     blk.num_triangles = data.triangles.shape[0]
 
-    # data_size in bytes -- the read-side guards key on `data_size > 0`.
-    # An exact size requires summing per-vertex strides; using `n` (any
-    # non-zero value) is sufficient for the existing read guards.
-    blk.data_size = n if n > 0 else 0
+    blk.data_size = n * blk.vertex_desc.vertex_data_size * 4 + blk.num_triangles * 6
 
     blk.vertex_data = [
-        _build_vertex_record(data, i, desc_attrs, full_precision=full)
-        for i in range(n)
+        _build_vertex_record(data, vertex_index, desc_attrs) for vertex_index in range(n)
     ]
     blk.triangles = [
         Triangle(int(tri[0]), int(tri[1]), int(tri[2])) for tri in data.triangles
@@ -236,6 +227,57 @@ def export_bstrishape(
 
 
 # ---- private helpers ------------------------------------------------------
+
+
+def _validate_sse_mesh(data: MeshData) -> None:
+    """Reject arrays and indices that cannot form the declared SSE records."""
+    for field_name in ("positions", "triangles"):
+        values = getattr(data, field_name)
+        if values.ndim != 2 or values.shape[1] != 3:
+            raise ValueError(f"{field_name} must have shape (count, 3)")
+        if len(values) > 0xFFFF:
+            raise ValueError(f"SSE BSTriShape supports at most 65535 {field_name} per shape")
+    vertex_count = len(data.positions)
+    for field_name, components in (
+        ("normals", 3),
+        ("tangents", 3),
+        ("bitangents", 3),
+        ("uv", 2),
+        ("vertex_colors", 4),
+        ("bone_weights", 4),
+        ("bone_indices", 4),
+    ):
+        values = getattr(data, field_name)
+        if values is not None and values.shape != (vertex_count, components):
+            raise ValueError(f"{field_name} must have shape ({vertex_count}, {components})")
+    if not np.issubdtype(data.triangles.dtype, np.integer):
+        raise ValueError("Triangle indices must be integers")
+    if data.triangles.size and (data.triangles.min() < 0 or data.triangles.max() >= vertex_count):
+        raise ValueError("Triangle indices must reference existing vertices")
+    indices = data.bone_indices
+    if indices is not None and (
+        not np.issubdtype(indices.dtype, np.integer)
+        or (indices.size and (indices.min() < 0 or indices.max() > 255))
+    ):
+        raise ValueError("Bone indices must be integers in the range 0..255")
+
+
+def _sse_vertex_descriptor(attributes: int) -> BSVertexDesc:
+    """Describe the SSE record's stride and offsets in four-byte units."""
+    descriptor = BSVertexDesc(vertex_attributes=attributes)
+    size_words = 4
+    for flag, field_name, field_words in (
+        (_VA_UV, "uv1_offset", 1),
+        (_VA_NORMALS, "normal_offset", 1),
+        (_VA_TANGENTS, "tangent_offset", 1),
+        (_VA_COLORS, "color_offset", 1),
+        (_VA_SKINNED, "skinning_data_offset", 3),
+    ):
+        if attributes & flag:
+            setattr(descriptor, field_name, size_words)
+            size_words += field_words
+    descriptor.vertex_data_size = size_words
+    return descriptor
 
 
 def _gather_triangles(mesh: Any) -> npt.NDArray[np.uint32]:
@@ -271,7 +313,7 @@ def _gather_triangles(mesh: Any) -> npt.NDArray[np.uint32]:
 def _identity_matrix33() -> Any:
     """Build a Matrix33 set to the identity. Imported lazily to avoid a
     structs.py import in users that only need MeshData."""
-    from nifblend.format.generated.structs import Matrix33
+    from ..format.generated.structs import Matrix33
 
     m = Matrix33()
     # Matrix33 fields are m11..m33 (row-major); set the diagonal.
@@ -301,27 +343,14 @@ def _build_vertex_record(
     data: MeshData,
     i: int,
     desc_attrs: int,
-    *,
-    full_precision: bool,
 ) -> Any:
-    """Construct one BSVertexData (or BSVertexDataSSE) record for vertex ``i``.
-
-    BS version 100 (SSE) reads ``BSVertexDataSSE``; BS version >= 130 (FO4)
-    reads ``BSVertexData``. The payload fields are isomorphic for the
-    attributes we currently write, so we use ``BSVertexDataSSE`` -- the
-    SSE-shaped record -- which round-trips through every reader path used
-    by Phase 2.
-    """
-    from nifblend.format.generated.structs import BSVertexDataSSE
+    """Construct one BSVertexDataSSE record with full-width positions."""
+    from ..format.generated.structs import BSVertexDataSSE
 
     rec = BSVertexDataSSE()
 
     if desc_attrs & _VA_VERTEX:
-        x, y, z = (float(c) for c in data.positions[i])
-        if full_precision:
-            rec.vertex = Vector3(x, y, z)
-        else:
-            rec.vertex = HalfVector3(x, y, z)
+        rec.vertex = Vector3(*(float(component) for component in data.positions[i]))
 
     if desc_attrs & _VA_UV and data.uv is not None:
         rec.uv = HalfTexCoord(float(data.uv[i, 0]), float(data.uv[i, 1]))

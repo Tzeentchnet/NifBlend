@@ -11,14 +11,14 @@ from __future__ import annotations
 import bpy
 from bpy.types import Operator
 
-from nifblend.bridge.games.morrowind import preview_classic_split
-from nifblend.bridge.material_in import CLASSIC_TEXTURE_SLOT_NAMES, MaterialData
-from nifblend.bridge.material_props import (
+from ..bridge.games.morrowind import preview_classic_split
+from ..bridge.material_in import CLASSIC_TEXTURE_SLOT_NAMES, MaterialData
+from ..bridge.material_props import (
     PROP_ATTR,
     read_material_data_from_props,
 )
-from nifblend.bridge.object_props import read_profile_from_object
-from nifblend.format.versions import GameProfile
+from ..bridge.object_props import read_profile_from_object
+from ..format.versions import GameProfile
 
 __all__ = ["NIFBLEND_OT_morrowind_split_classic_props"]
 

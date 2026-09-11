@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from nifblend.bridge.material_in import CLASSIC_TEXTURE_SLOT_NAMES, MaterialData
+from ..material_in import CLASSIC_TEXTURE_SLOT_NAMES, MaterialData
 
 __all__ = [
     "ClassicSplitPreview",

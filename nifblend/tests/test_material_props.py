@@ -201,6 +201,39 @@ def test_property_group_has_expected_annotations() -> None:
 # ---- apply / read helpers ------------------------------------------------
 
 
+@pytest.mark.parametrize("field_name", ["shader_flags_1", "shader_flags_2"])
+@pytest.mark.parametrize("value", [0, 0x7FFFFFFF, 0x80000000, 0xDEADBEEF, 0xFFFFFFFF])
+def test_shader_flags_signed_rna_round_trip(field_name, value):
+    class SignedProps(SimpleNamespace):
+        def __setattr__(self, name, stored_value):
+            if name in {"shader_flags_1", "shader_flags_2"} and not (
+                -0x80000000 <= stored_value <= 0x7FFFFFFF
+            ):
+                raise ValueError("RNA integer out of range")
+            super().__setattr__(name, stored_value)
+
+    material = SimpleNamespace(nifblend=SignedProps())
+    source = MaterialData(name="flags")
+    setattr(source, field_name, value)
+
+    apply_material_data_to_props(material, source)
+
+    expected_storage = value if value < 0x80000000 else value - 0x100000000
+    assert getattr(material.nifblend, field_name) == expected_storage
+    decoded = MaterialData(name="decoded")
+    read_material_data_from_props(material, decoded)
+    assert getattr(decoded, field_name) == value
+
+
+@pytest.mark.parametrize("field_name", ["shader_flags_1", "shader_flags_2"])
+@pytest.mark.parametrize("value", [-1, 0x100000000])
+def test_shader_flags_reject_out_of_range_unsigned_data(field_name, value):
+    source = MaterialData(name="invalid flags")
+    setattr(source, field_name, value)
+    with pytest.raises(ValueError, match="uint32 out of range"):
+        apply_material_data_to_props(SimpleNamespace(), source)
+
+
 def test_apply_creates_props_on_bare_material() -> None:
     mat = SimpleNamespace(name="m")
     data = MaterialData(
@@ -225,7 +258,7 @@ def test_apply_creates_props_on_bare_material() -> None:
 
     props = getattr(mat, PROP_ATTR)
     assert props.shader_type == 7
-    assert props.shader_flags_1 == 0xDEADBEEF
+    assert props.shader_flags_1 == 0xDEADBEEF - 0x100000000
     assert props.shader_flags_2 == 0x12345678
     assert props.glossiness == pytest.approx(30.0)
     assert props.specular_color == pytest.approx((0.9, 0.8, 0.7))
@@ -393,7 +426,7 @@ def test_import_stashes_nif_only_state_on_material() -> None:
     assert hasattr(mat, PROP_ATTR)
     props = mat.nifblend
     assert props.shader_type == 3
-    assert props.shader_flags_1 == 0xCAFEBABE
+    assert props.shader_flags_1 == 0xCAFEBABE - 0x100000000
     assert props.shader_flags_2 == 0x0BADF00D
     assert props.glossiness == pytest.approx(42.0)
     assert props.uv_offset == pytest.approx((0.1, 0.2))

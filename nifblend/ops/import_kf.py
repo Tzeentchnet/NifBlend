@@ -27,19 +27,20 @@ from bpy.props import EnumProperty, StringProperty
 from bpy.types import Operator
 from bpy_extras.io_utils import ImportHelper
 
-from nifblend.bridge.animation_in import (
+from ..bridge.action_curves import select_action_slot
+from ..bridge.animation_in import (
     ROTATION_MODES,
     animation_data_to_blender,
     apply_rotation_mode_to_armature,
     controller_sequence_to_animation_data,
 )
-from nifblend.bridge.animation_props import (
+from ..bridge.animation_props import (
     apply_controlled_block_to_pose_bone,
     apply_sequence_metadata_to_action,
     apply_text_keys_to_action,
 )
-from nifblend.io.block_table import read_nif
-from nifblend.io.kf import is_kf_file, kf_root_sequences
+from ..io.block_table import read_nif
+from ..io.kf import is_kf_file, kf_root_sequences
 
 __all__ = ["NIFBLEND_OT_import_kf"]
 
@@ -165,6 +166,9 @@ class NIFBLEND_OT_import_kf(Operator, ImportHelper):
         if anim_data is None:
             anim_data = armature_obj.animation_data_create()
         anim_data.action = action
+        slot = select_action_slot(action)
+        if slot is not None:
+            anim_data.action_slot = slot
 
     def _unresolved_bones(
         self, armature_obj: bpy.types.Object, anim: object

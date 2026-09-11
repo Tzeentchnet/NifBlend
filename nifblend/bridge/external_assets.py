@@ -28,13 +28,28 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from .textures import resolve_texture_path
+from .textures import normalize_nif_relative, resolve_texture_path
 
 __all__ = [
     "ExternalAssetResolver",
     "PrefsExternalAssetResolver",
     "StaticExternalAssetResolver",
+    "mesh_path_candidates",
 ]
+
+
+def mesh_path_candidates(rel_path: str) -> tuple[str, ...]:
+    """Try explicit mesh paths before the Starfield geometries namespace."""
+    relative = normalize_nif_relative(rel_path)
+    if not relative:
+        return ()
+    candidates = [relative]
+    if not Path(relative).suffix:
+        candidates.append(relative + ".mesh")
+    mesh_path = candidates[-1]
+    if Path(mesh_path).suffix.lower() == ".mesh" and not mesh_path.lower().startswith("geometries/"):
+        candidates.append("geometries/" + mesh_path)
+    return tuple(candidates)
 
 
 class ExternalAssetResolver(Protocol):
@@ -75,7 +90,11 @@ class PrefsExternalAssetResolver:
         )
 
     def resolve_mesh(self, rel_path: str) -> Path | None:
-        return self._resolve(rel_path)
+        for candidate in mesh_path_candidates(rel_path):
+            resolved = self._resolve(candidate)
+            if resolved is not None:
+                return resolved
+        return None
 
     def resolve_material(self, rel_path: str) -> Path | None:
         return self._resolve(rel_path)

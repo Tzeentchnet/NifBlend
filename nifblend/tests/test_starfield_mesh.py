@@ -84,7 +84,7 @@ def test_full_geometry_roundtrip() -> None:
         normals=np.array(
             [[0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1]], dtype=np.float32
         ),
-        lods=[StarfieldMeshLOD(start_index=0, num_indices=6, distance=100.0)],
+        lods=[StarfieldMeshLOD(start_index=0, num_indices=6)],
     )
     out = _roundtrip(src)
     np.testing.assert_array_equal(out.positions, src.positions)
@@ -98,7 +98,8 @@ def test_full_geometry_roundtrip() -> None:
     assert len(out.lods) == 1
     assert out.lods[0].start_index == 0
     assert out.lods[0].num_indices == 6
-    assert out.lods[0].distance == pytest.approx(100.0)
+    np.testing.assert_array_equal(out.lods[0].triangles, src.triangles)
+    assert out.lods[0].distance == 0.0
 
 
 def test_skinned_roundtrip_preserves_weights() -> None:

@@ -1,57 +1,53 @@
-# nifgen — reference-only placeholder
+# nifgen: Reference-Only Placeholder
 
 ## Status
 
-**Empty by design.** NifBlend does **not** vendor a pre-built `nifgen` at runtime. After Phase 1.2 was attempted and hit the blockers documented below, the project pivoted to an in-house codegen pipeline that emits its own schema layer directly from a pinned `nif.xml`. See [`tools/codegen/`](../../tools/codegen/) and [`nifblend/format/generated/`](../../nifblend/format/generated/).
+NifBlend does **not** vendor or depend on a runtime `nifgen` implementation.
+[nifblend/vendor/nifgen/__init__.py](../../nifblend/vendor/nifgen/__init__.py)
+is an empty compatibility placeholder, not a provider of historical submodules.
+The in-house [tools/codegen/](../../tools/codegen/) pipeline emits the runtime
+schema layer in [nifblend/format/generated/](../../nifblend/format/generated/)
+from the pinned [schema snapshot](../schema/UPSTREAM.md).
 
-This directory is kept as an empty Python package so any historical / external references to `nifblend.vendor.nifgen.*` stay importable, and as an anchor for the notes below.
+## Contributor Policy
 
-## What this means for contributors
+- Do not add runtime `nifgen` dependencies or hand-edit generated classes.
+  Regenerate with `python -m tools.codegen`; use `--check` to detect drift.
+- Add evidence-backed types through the dependency-closure
+  [whitelist](../../tools/codegen/whitelist.py), not an upstream runtime tree.
+- Keep runtime imports package-relative so Blender extension namespaces work.
+  Follow the [contributor contracts](../CONTRIBUTING.md) for generation and tests.
+- External implementations can inform format work, but a source reference is
+  not permission to copy every file or bundle its dependencies.
 
-- **Do not add a runtime dependency on a vendored nifgen here.** Schema-derived code lives under [`nifblend/format/generated/`](../../nifblend/format/generated/) and is regenerated via `python -m tools.codegen` (CI-gated by `--check`).
-- **You may consult external nifgen implementations as a design reference**, in particular:
-  - [`blender_niftools_addon`](https://github.com/niftools/blender_niftools_addon) bundles a working built `nifgen/` under `dependencies/` — useful for cross-checking field order, version branches, and read/write semantics for tricky niobjects.
-  - [`OpenNaja/cobra-tools`](https://github.com/OpenNaja/cobra-tools) `codegen/` — useful for cross-checking how the schema cond DSL is interpreted.
-- **Code may be ported from those projects under GPL-3.0** (NifBlend is GPL-3.0-or-later to match `nif.xml`'s license). Attribute the upstream file in a comment when you do, and keep ported code on the bridge / runtime side rather than re-introducing it here.
+## Reference Sources And History
 
-## History: why we pivoted
+The initial vendoring experiment combined the
+[niftools/nifxml](https://github.com/niftools/nifxml) schema,
+[Candoran2/new-pyffi](https://github.com/Candoran2/new-pyffi) primitive bindings
+(`formats/nif/basic.py` and `versions.py`), and
+[OpenNaja/cobra-tools](https://github.com/OpenNaja/cobra-tools) codegen and
+`source/formats/base/` primitives. Local attempts encountered baked filesystem
+paths, bare `nifgen.*` imports and invalid generated conditional syntax. These
+are historical observations, not a current audit of those projects.
 
-Phase 1.2 originally targeted vendoring a pre-built nifgen tree. The toolchain that produces it consumes:
+[blender_niftools_addon](https://github.com/niftools/blender_niftools_addon)
+provides another reference for generated field order, version branches and
+read/write semantics; cobra-tools is also a reference for the condition DSL.
+NifBlend chose a locally reviewable schema-to-AST-to-emitter pipeline with
+explicit type selection and drift checks instead of a pre-built runtime tree.
+No formal clean-room process is claimed.
 
-- `nif.xml` from [niftools/nifxml](https://github.com/niftools/nifxml) — the canonical NIF schema (GPL-3.0)
-- `basic.py` + `versions.py` — hand-written primitive bindings from [Candoran2/new-pyffi](https://github.com/Candoran2/new-pyffi) under `formats/nif/`
-- `base/` format — primitives (Byte, Uint, …) from cobra-tools' own `source/formats/base/`
+## License And Attribution
 
-Reproduction sketch (from a cobra-tools clone) we were experimenting with:
+The frozen `nif.xml` snapshot and schema-derived output are documented as
+GPL-3.0 in the [schema provenance](../schema/UPSTREAM.md); NifBlend declares
+GPL-3.0-or-later in its [project metadata](../../pyproject.toml) and ships the
+[GPL license text](../../LICENSE).
 
-```pwsh
-# Set up source tree
-$src = "source/formats/nif"
-Copy-Item nifxml/nif.xml -Destination $src
-Copy-Item new-pyffi/formats/nif/basic.py -Destination $src
-Copy-Item new-pyffi/formats/nif/versions.py -Destination $src
-# Generate into the final vendor location so import paths are baked correctly
-python -m codegen -s source -g <repo>/nifblend/vendor/nifgen -f nif base
-```
-
-### Blockers encountered (April 2026)
-
-1. **Path baking.** `codegen` writes the absolute-`os.sep`-joined output path into every generated import statement (e.g. `from C:.GitHub.NifBlend.nifblend.vendor.nifgen.formats...`). A post-pass string sweep (`replace("C:.GitHub.NifBlend.", "")`) is required.
-2. **Bare `nifgen.*` imports** appear in the hand-written `new-pyffi` files (`basic.py`, `versions.py`). Same sweep must rewrite `nifgen.*` → `nifblend.vendor.nifgen.*` while avoiding double-prefixing.
-3. **Generator emits invalid Python in some BS Havok niobjects.** Encountered `el (versions.is_v20_2_0_7_fo3(...)` (a truncated `elif` keyword) in `bshavok/structs/BhkNiCollisionObject.py`. Likely a templating bug in the upstream `cobra-tools` generator interacting with `nif.xml` conditional expressions.
-
-The reference `blender_niftools_addon` ships nifgen as a separate dependency built by its own CI, sidestepping these issues by pinning a known-good build artifact.
-
-### Why we didn't take "vendor a pre-built artifact" either
-
-It was the lowest-friction unblock at the time and is still a valid escape hatch. We chose the in-house emitter instead because:
-
-- The closure-walked whitelist ([`tools/codegen/whitelist.py`](../../tools/codegen/whitelist.py)) keeps the generated surface area small and reviewable (~138 types, not the full ~860).
-- The full pipeline (`nif.xml` → AST → cond compiler → emit) is auditable in this repo, with a CI `--check` gate against drift.
-- We avoid taking a runtime dependency on the upstream generator's bugs and release cadence.
-
-If the in-house path ever proves untenable for a niobject family, falling back to porting the equivalent code from upstream nifgen under GPL-3.0 is explicitly allowed.
-
-## License
-
-`nif.xml` is **GPL-3.0**, so any code derived from it (in-house or vendored) inherits GPL-3.0. NifBlend's repo [`LICENSE`](../../LICENSE) is GPL-3.0-or-later to match.
+Before porting code, review the exact upstream revision, file/component license,
+copyright notices, dependencies and redistribution requirements. Preserve
+required notices and record attribution and modifications. Repository-level
+labels do not provide blanket clearance for bundled components, binaries or
+assets. Any approved port must respect the no-runtime-nifgen architecture.
+This consolidation does not constitute a new source or license audit.

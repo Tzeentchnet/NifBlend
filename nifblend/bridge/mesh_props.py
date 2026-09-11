@@ -25,11 +25,11 @@ from typing import Any
 
 import bpy
 
-from nifblend.bridge.games.fallout import (
+from .games.fallout import (
     FO76_MESH_SLOT_COUNT,
     ExternalMeshLink,
 )
-from nifblend.bridge.mesh_in import (
+from .mesh_in import (
     BSGeometryMeshRef,
     MeshSegment,
     MeshSegments,
@@ -71,7 +71,7 @@ class NifBlendMeshSegment(bpy.types.PropertyGroup):
     start_index: bpy.props.IntProperty(name="Start Index", default=0)  # type: ignore[valid-type]
     num_primitives: bpy.props.IntProperty(name="Num Primitives", default=0)  # type: ignore[valid-type]
     parent_array_index: bpy.props.IntProperty(  # type: ignore[valid-type]
-        name="Parent", default=0xFFFFFFFF
+        name="Parent", default=-1, description="Parent segment index (-1 means no parent)"
     )
     sub_segments: bpy.props.CollectionProperty(  # type: ignore[valid-type]
         name="Sub-Segments", type=NifBlendMeshSubSegment
@@ -96,7 +96,9 @@ class NifBlendFO76MeshSlot(bpy.types.PropertyGroup):
     )
     num_verts: bpy.props.IntProperty(name="Num Verts", default=0)  # type: ignore[valid-type]
     indices_size: bpy.props.IntProperty(name="Indices Size", default=0)  # type: ignore[valid-type]
-    flags: bpy.props.IntProperty(name="Flags", default=0, subtype="UNSIGNED")  # type: ignore[valid-type]
+    flags: bpy.props.IntProperty(  # type: ignore[valid-type]
+        name="Flags", default=0, description="32-bit flags stored as a signed bit pattern"
+    )
 
 
 class NifBlendMeshProperties(bpy.types.PropertyGroup):
@@ -120,6 +122,23 @@ class NifBlendMeshProperties(bpy.types.PropertyGroup):
         name="FO76 Mesh Slots",
         type=NifBlendFO76MeshSlot,
     )
+    starfield_lod_index: bpy.props.IntProperty(  # type: ignore[valid-type]
+        name="Starfield LOD",
+        default=0,
+        min=0,
+        max=FO76_MESH_SLOT_COUNT - 1,
+    )
+    starfield_internal_lod_index: bpy.props.IntProperty(  # type: ignore[valid-type]
+        name="Internal LOD",
+        description="Triangle buffer within the selected external mesh; 0 uses base geometry",
+        default=0,
+        min=0,
+    )
+    starfield_bone_names: bpy.props.StringProperty(  # type: ignore[valid-type]
+        name="Starfield Bone Palette",
+        default="[]",
+        options={"HIDDEN"},
+    )
 
 
 _REGISTERED_CLASSES: tuple[type, ...] = (
@@ -131,6 +150,19 @@ _REGISTERED_CLASSES: tuple[type, ...] = (
 
 
 # ---- duck-typed helpers --------------------------------------------------
+
+
+def _to_rna_int32(value: int) -> int:
+    """Store a NIF uint32 in Blender's signed 32-bit integer range."""
+    value = int(value)
+    if not 0 <= value <= 0xFFFFFFFF:
+        raise ValueError(f"NIF uint32 out of range: {value}")
+    return value if value < 0x80000000 else value - 0x100000000
+
+
+def _from_rna_uint32(value: int) -> int:
+    """Recover unsigned bits, including legacy positive sidecar values."""
+    return int(value) & 0xFFFFFFFF
 
 
 def _get_or_create_props(mesh: Any) -> Any:
@@ -185,24 +217,24 @@ def apply_segments_to_mesh(mesh: Any, segments: MeshSegments | None) -> None:
             props.ssf_file = ""
         return
     with contextlib.suppress(AttributeError, TypeError):
-        props.num_primitives = int(segments.num_primitives)
+        props.num_primitives = _to_rna_int32(segments.num_primitives)
         props.ssf_file = str(segments.ssf_file)
     for seg in segments.segments:
         row = _add_row(props.segments)
         with contextlib.suppress(AttributeError, TypeError):
-            row.start_index = int(seg.start_index)
-            row.num_primitives = int(seg.num_primitives)
-            row.parent_array_index = int(seg.parent_array_index)
+            row.start_index = _to_rna_int32(seg.start_index)
+            row.num_primitives = _to_rna_int32(seg.num_primitives)
+            row.parent_array_index = _to_rna_int32(seg.parent_array_index)
         if not hasattr(row, "sub_segments"):
             row.sub_segments = []
         _clear_collection(row.sub_segments)
         for sub in seg.sub_segments or ():
             sub_row = _add_row(row.sub_segments)
             with contextlib.suppress(AttributeError, TypeError):
-                sub_row.start_index = int(sub.start_index)
-                sub_row.num_primitives = int(sub.num_primitives)
-                sub_row.parent_array_index = int(sub.parent_array_index)
-                sub_row.unused = int(sub.unused)
+                sub_row.start_index = _to_rna_int32(sub.start_index)
+                sub_row.num_primitives = _to_rna_int32(sub.num_primitives)
+                sub_row.parent_array_index = _to_rna_int32(sub.parent_array_index)
+                sub_row.unused = _to_rna_int32(sub.unused)
 
 
 def read_segments_from_mesh(mesh: Any) -> MeshSegments | None:
@@ -219,24 +251,22 @@ def read_segments_from_mesh(mesh: Any) -> MeshSegments | None:
         for sub in getattr(row, "sub_segments", []) or []:
             subs.append(
                 MeshSubSegment(
-                    start_index=int(getattr(sub, "start_index", 0)),
-                    num_primitives=int(getattr(sub, "num_primitives", 0)),
-                    parent_array_index=int(getattr(sub, "parent_array_index", 0)),
-                    unused=int(getattr(sub, "unused", 0)),
+                    start_index=_from_rna_uint32(getattr(sub, "start_index", 0)),
+                    num_primitives=_from_rna_uint32(getattr(sub, "num_primitives", 0)),
+                    parent_array_index=_from_rna_uint32(getattr(sub, "parent_array_index", 0)),
+                    unused=_from_rna_uint32(getattr(sub, "unused", 0)),
                 )
             )
         segments.append(
             MeshSegment(
-                start_index=int(getattr(row, "start_index", 0)),
-                num_primitives=int(getattr(row, "num_primitives", 0)),
-                parent_array_index=int(
-                    getattr(row, "parent_array_index", 0xFFFFFFFF)
-                ),
+                start_index=_from_rna_uint32(getattr(row, "start_index", 0)),
+                num_primitives=_from_rna_uint32(getattr(row, "num_primitives", 0)),
+                parent_array_index=_from_rna_uint32(getattr(row, "parent_array_index", 0xFFFFFFFF)),
                 sub_segments=subs,
             )
         )
     return MeshSegments(
-        num_primitives=int(getattr(props, "num_primitives", 0)),
+        num_primitives=_from_rna_uint32(getattr(props, "num_primitives", 0)),
         total_segments=len(segments),
         segments=segments,
         ssf_file=str(getattr(props, "ssf_file", "") or ""),
@@ -256,9 +286,9 @@ def apply_fo76_slots_to_mesh(mesh: Any, slots: list[BSGeometryMeshRef]) -> None:
             row.lod_index = int(slot.lod_index)
             row.has_mesh = bool(slot.has_mesh)
             row.mesh_path = str(slot.mesh_path)
-            row.num_verts = int(slot.num_verts)
-            row.indices_size = int(slot.indices_size)
-            row.flags = int(slot.flags)
+            row.num_verts = _to_rna_int32(slot.num_verts)
+            row.indices_size = _to_rna_int32(slot.indices_size)
+            row.flags = _to_rna_int32(slot.flags)
 
 
 def read_fo76_slots_from_mesh(mesh: Any) -> list[ExternalMeshLink]:
@@ -277,9 +307,9 @@ def read_fo76_slots_from_mesh(mesh: Any) -> list[ExternalMeshLink]:
             ExternalMeshLink(
                 lod_index=int(getattr(row, "lod_index", 0)),
                 mesh_path=path,
-                num_verts=int(getattr(row, "num_verts", 0)),
-                indices_size=int(getattr(row, "indices_size", 0)),
-                flags=int(getattr(row, "flags", 0)),
+                num_verts=_from_rna_uint32(getattr(row, "num_verts", 0)),
+                indices_size=_from_rna_uint32(getattr(row, "indices_size", 0)),
+                flags=_from_rna_uint32(getattr(row, "flags", 0)),
             )
         )
     return out

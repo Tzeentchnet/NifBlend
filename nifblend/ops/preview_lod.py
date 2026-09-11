@@ -23,7 +23,7 @@ import bpy
 from bpy.props import IntProperty, StringProperty
 from bpy.types import Operator, Panel
 
-from nifblend.bridge.lod import LODGroup
+from ..bridge.lod import LODGroup
 
 __all__ = [
     "BlenderLODGroup",

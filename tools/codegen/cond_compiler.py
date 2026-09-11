@@ -10,7 +10,7 @@ handles:
    iteratively until no `#...#` markers remain.
 
 2. **Tokenization** — splits the substituted string on a fixed operator set
-   (`&& || == != <= >= < > >> << + - * / & | ( ) ,`). Whatever sits between
+    (`&& || == != ! <= >= < > >> << + - * / & | ( ) ,`). Whatever sits between
    operators is either a literal (decimal int, hex int, float, dotted version)
    or an identifier (possibly multi-word like `Num Vertices` or
    path-like `BS Header\\BS Version`).
@@ -78,6 +78,7 @@ _OPERATORS: tuple[str, ...] = (
     "||",
     "==",
     "!=",
+    "!",
     "<=",
     ">=",
     ">>",
@@ -282,7 +283,13 @@ def _match_operator(text: str, i: int) -> str | None:
 
 def _emit(tokens: list[str], resolver: FieldResolver) -> str:
     pieces: list[str] = []
-    for tok in tokens:
+    index = 0
+    while index < len(tokens):
+        tok = tokens[index]
+        if tok == "!":
+            expression, index = _emit_unary(tokens, index, resolver)
+            pieces.append(expression)
+            continue
         if tok in _BOOL_OPS:
             pieces.append(_BOOL_OPS[tok])
         elif tok in _OPERATORS:
@@ -290,7 +297,34 @@ def _emit(tokens: list[str], resolver: FieldResolver) -> str:
             pieces.append(f" {tok} " if tok not in ("(", ")", ",") else tok)
         else:
             pieces.append(_emit_operand(tok, resolver))
+        index += 1
     return "".join(pieces).strip()
+
+
+def _emit_unary(tokens: list[str], index: int, resolver: FieldResolver) -> tuple[str, int]:
+    """Preserve schema unary precedence despite Python's lower-precedence not."""
+    if index >= len(tokens):
+        raise ValueError("missing unary operand")
+    token = tokens[index]
+    if token in ("!", "+", "-"):
+        operand, next_index = _emit_unary(tokens, index + 1, resolver)
+        operator = "not " if token == "!" else token
+        return f"({operator}{operand})", next_index
+    if token == "(":
+        depth = 1
+        end = index + 1
+        while end < len(tokens):
+            if tokens[end] == "(":
+                depth += 1
+            elif tokens[end] == ")":
+                depth -= 1
+            if depth == 0:
+                if end == index + 1:
+                    raise ValueError("missing unary operand")
+                return f"({_emit(tokens[index + 1 : end], resolver)})", end + 1
+            end += 1
+        raise ValueError("unclosed unary operand")
+    return _emit_operand(token, resolver), index + 1
 
 
 def _emit_operand(operand: str, resolver: FieldResolver) -> str:

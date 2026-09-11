@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
+import pytest
 
 from nifblend.bridge.skin_in import (
     SkinData,
@@ -16,6 +17,7 @@ from nifblend.bridge.skin_in import (
 )
 from nifblend.format.generated.blocks import (
     BSDismemberSkinInstance,
+    BSFadeNode,
     NiNode,
     NiSkinData,
     NiSkinInstance,
@@ -31,8 +33,8 @@ from nifblend.format.generated.structs import string as nif_string
 # ---- helpers --------------------------------------------------------------
 
 
-def _named_node(name_idx: int) -> NiNode:
-    n = NiNode()
+def _named_node(name_idx: int, node_type=NiNode) -> NiNode | BSFadeNode:
+    n = node_type()
     n.name = nif_string(index=name_idx)
     n.translation = Vector3(0.0, 0.0, 0.0)
     n.scale = 1.0
@@ -68,9 +70,10 @@ def _table(blocks: list[Any], names: list[str]) -> SimpleNamespace:
 # ---- decoder: classic NiSkinData -----------------------------------------
 
 
-def test_niskin_decodes_per_bone_weights_into_flat_arrays() -> None:
-    bone_a = _named_node(0)
-    bone_b = _named_node(1)
+@pytest.mark.parametrize("node_type", [NiNode, BSFadeNode])
+def test_niskin_decodes_per_bone_weights_into_flat_arrays(node_type) -> None:
+    bone_a = _named_node(0, node_type)
+    bone_b = _named_node(1, node_type)
     skin_data = _skin_data(
         [
             [(0, 1.0), (1, 0.5)],  # bone 0 -> v0 (full), v1 (half)
@@ -162,9 +165,10 @@ def _vertex(indices: list[int], weights: list[float]) -> SimpleNamespace:
     return SimpleNamespace(bone_indices=indices, bone_weights=weights)
 
 
-def test_bstrishape_skin_decodes_per_vertex_weights() -> None:
-    bone_a = _named_node(0)
-    bone_b = _named_node(1)
+@pytest.mark.parametrize("node_type", [NiNode, BSFadeNode])
+def test_bstrishape_skin_decodes_per_vertex_weights(node_type) -> None:
+    bone_a = _named_node(0, node_type)
+    bone_b = _named_node(1, node_type)
     skin_inst = NiSkinInstance()
     skin_inst.bones = [0, 1]
     skin_inst.num_bones = 2

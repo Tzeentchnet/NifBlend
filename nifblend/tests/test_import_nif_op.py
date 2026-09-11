@@ -1,9 +1,7 @@
 """Phase 4 -- ``ops/import_nif.py`` orchestration tests.
 
-Until this test module landed, ``NIFBLEND_OT_import_nif`` had zero
-dedicated coverage even though it's the addon's primary import path (see
-docs/REVIEW_2026-07.md findings 1 + 2). Covers the new orchestration
-helpers added to close those gaps:
+Regression coverage exercises the primary import operator's orchestration
+independently of the pure geometry, material and armature bridge tests:
 
 * Per-shape world-transform placement (``_apply_shape_transform``).
 * Modern (``shader_property``/``alpha_property``) and classic
@@ -19,6 +17,7 @@ helpers added to close those gaps:
 
 from __future__ import annotations
 
+from dataclasses import fields
 from types import SimpleNamespace
 from typing import Any
 
@@ -30,15 +29,20 @@ from nifblend.bridge.material_out import material_data_to_bslighting
 from nifblend.bridge.mesh_in import MeshData
 from nifblend.bridge.mesh_out import mesh_data_to_bstrishape
 from nifblend.format.generated.blocks import (
+    BSDynamicTriShape,
+    BSFadeNode,
     BSLightingShaderProperty,
+    BSSubIndexTriShape,
+    BSTriShape,
     NiMaterialProperty,
     NiNode,
     NiSkinInstance,
     NiTexturingProperty,
     NiTriShape,
     NiTriShapeData,
+    RootCollisionNode,
 )
-from nifblend.format.generated.structs import Color3, Matrix33, SizedString, Vector3
+from nifblend.format.generated.structs import Color3, Matrix33, SizedString, Vector3, Vector4
 from nifblend.format.generated.structs import MaterialData as NifStructMaterialData
 from nifblend.format.generated.structs import string as nif_string
 from nifblend.ops import import_nif as import_nif_mod
@@ -144,6 +148,16 @@ class _FakeObject:
         self.parent: Any = None
         self.vertex_groups = _FakeVertexGroups()
         self.modifiers = _FakeModifiers()
+        self._matrix_world = np.eye(4)
+
+    @property
+    def matrix_world(self):
+        return self._matrix_world
+
+    @matrix_world.setter
+    def matrix_world(self, columns):
+        self._matrix_world = np.array(columns).T
+        self.location = tuple(self._matrix_world[:3, 3])
 
 
 class _FakeCollection:
@@ -328,6 +342,11 @@ def fake_bpy(monkeypatch: pytest.MonkeyPatch) -> Any:
         collections=_FakeCollections(),
         meshes=_FakeMeshes(),
     )
+    fake_data.user_map = lambda: {
+        item: set()
+        for kind in ("objects", "meshes", "armatures", "materials")
+        for item in getattr(fake_data, kind).created
+    }
     monkeypatch.setattr(bpy, "data", fake_data, raising=False)
     monkeypatch.setattr(
         bpy, "context", SimpleNamespace(collection=None, view_layer=None), raising=False
@@ -391,14 +410,15 @@ def test_resolve_skin_ref_none_when_both_unset() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_apply_shape_transform_places_object_from_world_matrix() -> None:
+@pytest.mark.parametrize("gimbal_lock", [False, True])
+def test_apply_shape_transform_places_object_from_world_matrix(gimbal_lock) -> None:
     obj = _FakeObject("Shape", _FakeMesh("Shape"))
     world = np.eye(4, dtype=np.float32)
     world[0, 3], world[1, 3], world[2, 3] = 3.0, 4.0, 5.0
+    if gimbal_lock:
+        world[:3, :3] = [[0, 0.5, 0], [0, 0, -0.5], [0.5, 0, 0]]
     import_nif_mod._apply_shape_transform(obj, 0, {0: world})
-    assert obj.location == pytest.approx((3.0, 4.0, 5.0))
-    assert obj.rotation_euler == pytest.approx((0.0, 0.0, 0.0), abs=1e-5)
-    assert obj.scale == pytest.approx((1.0, 1.0, 1.0))
+    np.testing.assert_array_equal(obj.matrix_world, world)
 
 
 def test_apply_shape_transform_no_op_when_block_unreachable() -> None:
@@ -412,24 +432,13 @@ def test_apply_shape_transform_no_op_when_block_unreachable() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_resolve_shape_material_modern_path_shares_cache(fake_bpy: Any) -> None:
+@pytest.mark.parametrize("shape_type", [BSTriShape, BSSubIndexTriShape, BSDynamicTriShape])
+def test_resolve_shape_material_modern_path_shares_cache(fake_bpy: Any, shape_type) -> None:
     shader = BSLightingShaderProperty()
     shader.name = nif_string(index=0xFFFFFFFF)
     table = SimpleNamespace(blocks=[shader], header=SimpleNamespace(strings=[]))
-    # Dispatch is isinstance(shape, BSTriShape)-based (not ref-value-based --
-    # see docs/REVIEW_2026-07.md / the _resolve_shape_material docstring for
-    # why), so the fake shape must actually be a BSTriShape here.
-    mesh_data = MeshData(
-        name="x",
-        positions=np.zeros((0, 3), dtype=np.float32),
-        triangles=np.empty((0, 3), dtype=np.uint32),
-    )
-    shape_a = mesh_data_to_bstrishape(mesh_data)
-    shape_a.shader_property = 0
-    shape_a.alpha_property = 0xFFFFFFFF
-    shape_b = mesh_data_to_bstrishape(mesh_data)
-    shape_b.shader_property = 0
-    shape_b.alpha_property = 0xFFFFFFFF
+    shape_a = shape_type(shader_property=0, alpha_property=0xFFFFFFFF)
+    shape_b = shape_type(shader_property=0, alpha_property=0xFFFFFFFF)
     cache: dict[Any, Any] = {}
 
     mat_a = import_nif_mod._resolve_shape_material(
@@ -546,14 +555,22 @@ def _oblivion_header_and_ctx():
     return h, ctx
 
 
+@pytest.mark.parametrize("shape_type", [BSTriShape, BSSubIndexTriShape, BSDynamicTriShape])
+@pytest.mark.parametrize("node_type", [NiNode, BSFadeNode])
+@pytest.mark.parametrize("include_collision", [False, True])
 def test_execute_modern_path_wires_transform_material_skin_and_armature(
-    tmp_path: Any, fake_bpy: Any
+    tmp_path: Any, fake_bpy: Any, shape_type, node_type, include_collision
 ) -> None:
+    from nifblend.format.generated.blocks import bhkCollisionObject
     from nifblend.format.generated.structs import Footer
     from nifblend.io.block_table import BlockTable
 
     bone_root = _node(translation=(2.0, 0.0, 0.0))
     scene_root = _node(translation=(0.0, 0.0, 0.0), children=[0, 2, 3])
+    bone_root, scene_root = [
+        node_type(**{field.name: getattr(node, field.name) for field in fields(node)})
+        for node in (bone_root, scene_root)
+    ]
     # scene_root ends up at index 1 (added after bone_root); shapes at 2, 3.
 
     mesh_data = MeshData(
@@ -576,6 +593,15 @@ def test_execute_modern_path_wires_transform_material_skin_and_armature(
     )
     shape_b = mesh_data_to_bstrishape(mesh_data_b, full_precision=True)
     shape_b.name = _dual_name("Hilt")
+
+    shape_a, shape_b = [
+        shape_type(**{field.name: getattr(shape, field.name) for field in fields(shape)})
+        for shape in (shape_a, shape_b)
+    ]
+    if shape_type is BSDynamicTriShape:
+        for shape in (shape_a, shape_b):
+            shape.dynamic_data_size = len(mesh_data.positions) * 16
+            shape.vertices = [Vector4(*position, 0.0) for position in mesh_data.positions]
 
     shader = material_data_to_bslighting(MaterialData(name="Shader"), name_index=0xFFFFFFFF)
 
@@ -600,6 +626,9 @@ def test_execute_modern_path_wires_transform_material_skin_and_armature(
         footer=Footer(num_roots=1, roots=[1]),
         ctx=ctx,
     )
+    if include_collision:
+        scene_root.collision_object = len(table.blocks)
+        table.blocks.append(bhkCollisionObject(target=1, flags=0x81, body=-1))
     path = _write_table_to_tempfile(table)
 
     op = NIFBLEND_OT_import_nif()
@@ -611,9 +640,17 @@ def test_execute_modern_path_wires_transform_material_skin_and_armature(
     result = op.execute(_op_context(collection))
 
     assert result == {"FINISHED"}
+    assert (
+        any(
+            level == {"WARNING"} and "Havok collision and constraints" in message
+            for level, message in reports
+        )
+        is include_collision
+    )
     created_objects = fake_bpy.data.objects.created
     mesh_objects = [o for o in created_objects if isinstance(o.data, _FakeMesh)]
     assert len(mesh_objects) == 2
+    assert all(obj.nifblend.block_origin == shape_type.__name__ for obj in mesh_objects)
 
     # SSE-versioned names only round-trip via the header string table (the
     # inline `.string` form never survives a >= 20.1.0.3 write/read cycle),
@@ -697,3 +734,79 @@ def test_execute_classic_path_wires_properties_list_material(tmp_path: Any, fake
     obj = created_objects[0]
     assert obj.location == pytest.approx((1.0, 2.0, 3.0))
     assert len(obj.data.materials) == 1
+
+
+@pytest.mark.parametrize("collision_only", [False, True])
+def test_execute_morrowind_collision_scope(tmp_path, fake_bpy, collision_only):
+    from nifblend.format.base import ReadContext
+    from nifblend.format.generated.structs import Footer, Header, NiBound, Triangle
+    from nifblend.io.block_table import BlockTable, write_nif
+
+    scene_root = _node(translation=(5, 0, 0), children=[1] if collision_only else [1, 5])
+    collision_root = RootCollisionNode(
+        name=_dual_name("Collision"),
+        translation=Vector3(99, 0, 0),
+        rotation=_identity_rot(),
+        scale=1,
+        num_children=1,
+        children=[2],
+    )
+    collision_mesh = NiTriShape(
+        name=_dual_name("Collision Mesh"),
+        translation=Vector3(),
+        rotation=_identity_rot(),
+        scale=1,
+        skin_instance=-1,
+        data=4,
+    )
+    data = NiTriShapeData(
+        bounding_sphere=NiBound(center=Vector3(), radius=1),
+        num_vertices=3,
+        has_vertices=True,
+        vertices=[Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0)],
+        num_triangles=1,
+        num_triangle_points=3,
+        has_triangles=True,
+        triangles=[Triangle(0, 1, 2)],
+    )
+    blocks = [scene_root, collision_root, _node(children=[3]), collision_mesh, data]
+    if not collision_only:
+        blocks.append(
+            NiTriShape(
+                name=_dual_name("Visible"),
+                translation=Vector3(1, 2, 3),
+                rotation=_identity_rot(),
+                scale=1,
+                skin_instance=-1,
+                data=4,
+            )
+        )
+    for block in blocks:
+        if hasattr(block, "velocity"):
+            block.velocity = Vector3()
+    table = BlockTable(
+        header=Header(version=0x04000002, user_version=0),
+        blocks=blocks,
+        footer=Footer(num_roots=1, roots=[0]),
+        ctx=ReadContext(version=0x04000002),
+    )
+    path = tmp_path / "collision.nif"
+    with path.open("wb") as stream:
+        write_nif(stream, table)
+    reports = []
+    operator = NIFBLEND_OT_import_nif()
+    operator.filepath = str(path)
+    operator.report = lambda severity, message: reports.append((severity, message))
+
+    result = operator.execute(_op_context(_FakeCollection()))
+
+    assert any(severity == {"WARNING"} and "collision" in message for severity, message in reports)
+    if collision_only:
+        assert result == {"CANCELLED"}
+        assert fake_bpy.data.objects.created == []
+    else:
+        assert result == {"FINISHED"}
+        assert len(fake_bpy.data.objects.created) == 1
+        obj = fake_bpy.data.objects.created[0]
+        assert obj.name == "Visible"
+        assert obj.location == pytest.approx((6, 2, 3))

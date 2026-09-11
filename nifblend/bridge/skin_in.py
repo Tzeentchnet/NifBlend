@@ -51,12 +51,13 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import numpy.typing as npt
 
-from nifblend.format.generated.blocks import NiNode, NiSkinData
-
+from ..format.generated.blocks import NiSkinData
 from .armature_in import _resolve_name as _resolve_node_name
+from .armature_in import is_armature_node
+from .mesh_in import bstrishape_geometry_source
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from nifblend.io.block_table import BlockTable
+    from ..io.block_table import BlockTable
 
 
 __all__ = [
@@ -179,18 +180,18 @@ def bstrishape_skin_to_skin_data(
 ) -> SkinData:
     """Decode SSE/FO4-style per-vertex weights into a :class:`SkinData`.
 
-    ``shape`` must expose ``vertex_data`` (a list whose elements have
-    ``bone_indices`` and ``bone_weights`` lists, i.e. BSVertexDataSSE)
-    and ``skin`` (the u32 ref to a NiSkinInstance / BSSkinInstance whose
-    ``bones`` palette names the influences). Vertex records that have
-    no weights or are ``None`` are silently skipped.
+    Records come from inline ``vertex_data`` or the shared SSE skin partition.
+    Their ``bone_indices`` and ``bone_weights`` address the palette on the
+    NiSkinInstance / BSSkinInstance referenced by ``shape.skin``. Vertex
+    records that have no weights or are ``None`` are silently skipped.
     """
     skin_ref = int(getattr(shape, "skin", _NULL_REF))
     skin_inst = _resolve_optional(table, skin_ref)
     bone_refs = list(getattr(skin_inst, "bones", []) or []) if skin_inst is not None else []
     bone_names = _resolve_bone_names(table, bone_refs)
 
-    vertex_data = list(getattr(shape, "vertex_data", []) or [])
+    source = bstrishape_geometry_source(shape, table)
+    vertex_data = list(getattr(source, "vertex_data", []) or [])
     if not vertex_data:
         return SkinData(bone_names=bone_names)
 
@@ -353,7 +354,7 @@ def _resolve_bone_names(table: BlockTable, bone_refs: list[int]) -> list[str]:
             ref = int(ref_obj)
             if 0 <= ref < len(table.blocks) and ref != _NULL_REF:
                 block = table.blocks[ref]
-                if isinstance(block, NiNode):
+                if is_armature_node(block):
                     out.append(_resolve_node_name(block, table))
                     continue
         out.append(f"Bone.{i}")

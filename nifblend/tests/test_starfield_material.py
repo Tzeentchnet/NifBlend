@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,9 @@ from nifblend.bridge.games.starfield_material import (
     load_starfield_material,
     starfield_material_textures,
 )
+from nifblend.bridge.material_in import material_data_to_blender
+
+from .test_material_in import _make_fake_bpy
 
 
 def _payload() -> dict:
@@ -131,3 +135,72 @@ def test_load_malformed_json_raises(tmp_path: Path) -> None:
     )
     with pytest.raises(StarfieldMaterialError, match="failed to read"):
         load_starfield_material("bad.mat", resolver=resolver)
+
+
+def test_zero_values_override_lower_priority_aliases():
+    data = decode_starfield_material(
+        {
+            "Roughness": 0,
+            "roughness": 0.8,
+            "Metalness": 0,
+            "Metallic": 0.9,
+            "EmissiveIntensity": 0,
+            "emissive_intensity": 3,
+        }
+    )
+    assert data.smoothness == 1
+    assert data.specular_strength == 0
+    assert data.emissive_multiple == 0
+
+
+def test_pbr_textures_have_explicit_channels():
+    data = decode_starfield_material({"Textures": {"Roughness": "r.dds", "Metallic": "m.dds"}})
+    assert data.textures == {"roughness": "r.dds", "metallic": "m.dds"}
+
+
+def test_extras_belong_to_material_data_and_survive_copy():
+    data = decode_starfield_material({"Custom": {"Value": [1, 2]}})
+    clone = deepcopy(data)
+    assert get_starfield_extras(clone) == {"Custom": {"Value": [1, 2]}}
+    assert get_starfield_extras(decode_starfield_material({})) == {}
+
+
+@pytest.mark.parametrize(
+    "field", ["Roughness", "Metalness", "EmissiveIntensity", "BaseColor", "EmissiveColor"]
+)
+@pytest.mark.parametrize("invalid", [float("nan"), float("inf"), "invalid"])
+def test_invalid_material_values_raise_domain_error(field, invalid):
+    value = [0, 0, invalid] if "Color" in field else invalid
+    with pytest.raises(StarfieldMaterialError):
+        decode_starfield_material({field: value})
+
+
+def test_invalid_alpha_raises_domain_error():
+    with pytest.raises(StarfieldMaterialError):
+        decode_starfield_material({"BaseColor": [1, 1, 1, "invalid"]})
+
+
+def test_binary_material_is_reported_as_unsupported(tmp_path):
+    path = tmp_path / "binary.mat"
+    path.write_bytes(b"\xff\xfe\x00\x80")
+    resolver = StaticExternalAssetResolver(meshes={}, materials={"binary.mat": path})
+    with pytest.raises(StarfieldMaterialError, match="failed to read"):
+        load_starfield_material("binary.mat", resolver=resolver)
+
+
+@pytest.mark.parametrize("color_space", ["sRGB", "Non-Color"])
+def test_pbr_textures_connect_without_changing_shared_images(color_space):
+    bpy = _make_fake_bpy()
+    image = bpy.data.images.new(name="shared.dds", width=1, height=1)
+    image.colorspace_settings.name = color_space
+    data = decode_starfield_material(
+        {"Textures": {"BaseColor": "shared.dds", "Roughness": "shared.dds", "Metallic": "shared.dds"}}
+    )
+    material = material_data_to_blender(data, bpy=bpy)
+    bsdf = material.node_tree.nodes.of_kind("ShaderNodeBsdfPrincipled")[0]
+    assert bsdf.inputs["Base Color"].linked_from.owner.image is image
+    for name in ("Roughness", "Metallic"):
+        selected = bsdf.inputs[name].linked_from.owner.image
+        assert selected.colorspace_settings.name == "Non-Color"
+        assert (selected is image) == (color_space == "Non-Color")
+    assert image.colorspace_settings.name == color_space

@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import io
 import struct
+from pathlib import Path
 
 import pytest
 
 from nifblend.format import primitives as p
 from nifblend.io import NifReader, NifWriter, open_nif, open_nif_writer
+from nifblend.io import writer as writer_module
+from nifblend.io.writer import atomic_binary_writer
 
 # ---- NifReader ------------------------------------------------------------
 
@@ -111,6 +114,72 @@ def test_reader_feeds_primitives() -> None:
 
 
 # ---- NifWriter ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_atomic_binary_writer_publishes_after_close(tmp_path, existing):
+    path = tmp_path / "out.nif"
+    if existing:
+        path.write_bytes(b"original")
+    with atomic_binary_writer(path) as stream:
+        stream.write(b"replacement")
+        assert (path.read_bytes() if path.exists() else None) == (b"original" if existing else None)
+        assert Path(stream.name).parent == path.parent
+    assert stream.closed
+    assert path.read_bytes() == b"replacement"
+    assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.parametrize("error_type", [struct.error, OSError, KeyboardInterrupt])
+def test_atomic_binary_writer_partial_failure_cleans_up(tmp_path, existing, error_type):
+    path = tmp_path / "out.nif"
+    if existing:
+        path.write_bytes(b"original")
+    with pytest.raises(error_type, match="injected failure"), atomic_binary_writer(path) as stream:
+        stream.write(b"partial output")
+        raise error_type("injected failure")
+    assert stream.closed
+    assert (path.read_bytes() if path.exists() else None) == (b"original" if existing else None)
+    assert list(tmp_path.iterdir()) == ([path] if existing else [])
+
+
+@pytest.mark.parametrize("operation", ["fsync", "replace"])
+@pytest.mark.parametrize("existing", [False, True])
+def test_atomic_binary_writer_commit_failure_cleans_up(tmp_path, monkeypatch, operation, existing):
+    path = tmp_path / "out.nif"
+    if existing:
+        path.write_bytes(b"original")
+
+    def fail(*args):
+        raise OSError("injected commit failure")
+
+    monkeypatch.setattr(writer_module.os, operation, fail)
+    with (
+        pytest.raises(OSError, match="injected commit failure"),
+        atomic_binary_writer(path) as stream,
+    ):
+        stream.write(b"replacement")
+    assert stream.closed
+    assert (path.read_bytes() if path.exists() else None) == (b"original" if existing else None)
+    assert list(tmp_path.iterdir()) == ([path] if existing else [])
+
+
+def test_atomic_binary_writer_no_overwrite_detects_race(tmp_path):
+    path = tmp_path / "out.nif"
+    with pytest.raises(FileExistsError), atomic_binary_writer(path, overwrite=False) as stream:
+        stream.write(b"replacement")
+        path.write_bytes(b"concurrent output")
+    assert path.read_bytes() == b"concurrent output"
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_atomic_binary_writer_no_overwrite_creates_new_file(tmp_path):
+    path = tmp_path / "out.nif"
+    with atomic_binary_writer(path, overwrite=False) as stream:
+        stream.write(b"new output")
+    assert path.read_bytes() == b"new output"
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_open_nif_writer_to_path(tmp_path) -> None:

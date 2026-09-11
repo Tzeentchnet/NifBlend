@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from nifblend.bridge.mesh_in import BSGeometryMeshRef, MeshSegment, MeshSegments
+from ..mesh_in import BSGeometryMeshRef, MeshSegment, MeshSegments
 
 __all__ = [
     "FO76_MESH_SLOT_COUNT",

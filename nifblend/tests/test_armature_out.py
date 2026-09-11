@@ -271,9 +271,8 @@ def test_skin_partitions_to_block_populates_compound_fields() -> None:
     assert sp.has_faces is True
     np.testing.assert_array_equal(sp.bones, [0, 1])
     np.testing.assert_array_equal(sp.vertex_map, [0, 1, 2])
-    # flat weights = N * num_weights_per_vertex
-    assert sp.vertex_weights.size == 3 * 4
-    assert len(sp.bone_indices) == 3 * 4
+    assert sp.vertex_weights.shape == (3, 4)
+    assert np.asarray(sp.bone_indices).shape == (3, 4)
     assert len(sp.triangles) == 1
     t = sp.triangles[0]
     assert (t.v1, t.v2, t.v3) == (0, 1, 2)
@@ -341,6 +340,45 @@ def test_build_ni_skin_data_empty_palette() -> None:
     assert block.bone_list == []
 
 
+def test_build_ni_skin_data_accepts_palette_aligned_bind_transforms() -> None:
+    from nifblend.bridge.armature_in import node_local_matrix
+    from nifblend.bridge.armature_out import matrix_to_nif_transform
+
+    skin_matrix = np.eye(4)
+    skin_matrix[:3, 3] = (3, 4, 5)
+    bone_matrix = np.eye(4)
+    bone_matrix[:3, :3] *= 2
+    block = build_ni_skin_data(
+        _skin(["Bone"], [(0, 0, 1)]),
+        skin_transform=matrix_to_nif_transform(skin_matrix),
+        bone_transforms=[matrix_to_nif_transform(bone_matrix)],
+    )
+    np.testing.assert_allclose(node_local_matrix(block.skin_transform), skin_matrix)
+    np.testing.assert_allclose(node_local_matrix(block.bone_list[0].skin_transform), bone_matrix)
+    with pytest.raises(ValueError, match="bone palette"):
+        build_ni_skin_data(_skin(["Bone"], []), bone_transforms=[])
+
+
+@pytest.mark.parametrize(
+    "matrix, message",
+    [
+        (np.eye(3), "finite 4x4"),
+        (np.full((4, 4), np.nan), "finite 4x4"),
+        (np.full((4, 4), np.inf), "finite 4x4"),
+        (np.diag([1, 1, 1, 2]), "affine"),
+        (np.diag([0, 1, 1, 1]), "positive uniform"),
+        (np.diag([-1, 1, 1, 1]), "positive uniform"),
+        (np.diag([1, 2, 1, 1]), "positive uniform"),
+        (np.array([[1, 0.2, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]), "without shear"),
+    ],
+)
+def test_matrix_to_nif_transform_rejects_unrepresentable_bind(matrix, message):
+    from nifblend.bridge.armature_out import matrix_to_nif_transform
+
+    with pytest.raises(ValueError, match=message):
+        matrix_to_nif_transform(matrix)
+
+
 def test_build_ni_skin_data_keeps_empty_bone_slot() -> None:
     # Bone B has no weights but must still occupy palette slot 1.
     skin = _skin(["A", "B"], [(0, 0, 1.0)])
@@ -349,6 +387,129 @@ def test_build_ni_skin_data_keeps_empty_bone_slot() -> None:
     assert block.bone_list[0].num_vertices == 1
     assert block.bone_list[1].num_vertices == 0
     assert block.bone_list[1].vertex_weights == []
+
+
+def test_skin_bounds_use_only_positive_influences_in_bone_space():
+    from nifblend.bridge.armature_out import matrix_to_nif_transform
+
+    skin = _skin(
+        ["Area", "Point", "Unused"],
+        [(0, 0, 1), (1, 0, 0.01), (2, 0, 0.5), (3, 0, 0), (4, 0, -1), (1, 1, 1)],
+    )
+    positions = [[0, 0, 0], [2, 0, 0], [0, 4, 0], [1e6, 1e6, 1e6], [-1e6, -1e6, -1e6]]
+    bind = matrix_to_nif_transform([[0, -2, 0, 7], [2, 0, 0, -3], [0, 0, 2, 2], [0, 0, 0, 1]])
+    global_to_skin = np.eye(4)
+    global_to_skin[:3, 3] = (100, 200, 300)
+    block = build_ni_skin_data(
+        skin,
+        positions=positions,
+        skin_transform=matrix_to_nif_transform(global_to_skin),
+        bone_transforms=[bind, bind, bind],
+    )
+    area, point, unused = [bone.bounding_sphere for bone in block.bone_list]
+    assert (area.center.x, area.center.y, area.center.z) == (3, -1, 2)
+    assert area.radius == pytest.approx(np.sqrt(20))
+    assert (point.center.x, point.center.y, point.center.z, point.radius) == (7, 1, 2, 0)
+    assert (unused.center.x, unused.center.y, unused.center.z, unused.radius) == (0, 0, 0, 0)
+
+
+def test_skin_bounds_enclose_box_corners_not_just_input_vertices():
+    positions = np.concatenate((np.eye(3), -np.eye(3)))
+    skin = _skin(["Bone"], [(index, 0, 1) for index in range(len(positions))])
+    bound = build_ni_skin_data(skin, positions=positions).bone_list[0].bounding_sphere
+    assert (bound.center.x, bound.center.y, bound.center.z) == (0, 0, 0)
+    assert bound.radius >= np.sqrt(3)
+    assert bound.radius == pytest.approx(np.sqrt(3))
+
+
+@pytest.mark.parametrize(
+    "positions",
+    [
+        [[1e8, 0, 0], [1e8 + 8, 0, 0]],
+        [[0, 0, 0], [2, 2, 0]],
+        [[-1e-40, 0, 0], [1e-40, 0, 0]],
+        [[1 / 3, 2 / 3, 4 / 3]],
+        [[7, -3, 2], [7, -3, 2]],
+    ],
+)
+def test_skin_bounds_float32_rounding_preserves_enclosure(positions):
+    import itertools
+    import struct
+
+    positions = np.asarray(positions, dtype=np.float64)
+    skin = _skin(["Bone"], [(index, 0, 1) for index in range(len(positions))])
+    bound = build_ni_skin_data(skin, positions=positions).bone_list[0].bounding_sphere
+    stored = struct.unpack(
+        "<4f", struct.pack("<4f", bound.center.x, bound.center.y, bound.center.z, bound.radius)
+    )
+    center = np.array(stored[:3])
+    corners = np.array(
+        list(itertools.product(*zip(positions.min(axis=0), positions.max(axis=0), strict=True)))
+    )
+    distances = np.linalg.norm(corners - center, axis=1)
+    assert np.all(distances <= stored[3])
+    np.testing.assert_array_equal(
+        center, ((positions.min(axis=0) + positions.max(axis=0)) / 2).astype(np.float32)
+    )
+
+
+@pytest.mark.parametrize("positions", [None, np.empty((0, 3))])
+def test_skin_bounds_without_geometry_keep_empty_defaults(positions):
+    bound = (
+        build_ni_skin_data(_skin(["Unused"], []), positions=positions).bone_list[0].bounding_sphere
+    )
+    assert (bound.center.x, bound.center.y, bound.center.z, bound.radius) == (0, 0, 0, 0)
+
+
+@pytest.mark.parametrize("scale", [0.3, 1.3, 5 / 3])
+def test_skin_bounds_enclose_separately_serialized_rotation_and_scale(scale):
+    from nifblend.format.generated.structs import NiTransform
+
+    positions = np.array([[1.2345, 2.3, -3.4]], dtype=np.float32).astype(np.float64)
+    rotation = np.array([[0.8, -0.6, 0], [0.6, 0.8, 0], [0, 0, 1]], dtype=np.float32).astype(
+        np.float64
+    )
+    translation = np.array([0.1, 0.2, 0.3], dtype=np.float32).astype(np.float64)
+    transform = NiTransform(
+        rotation=Matrix33(m11=0.8, m12=-0.6, m21=0.6, m22=0.8, m33=1),
+        translation=Vector3(0.1, 0.2, 0.3),
+        scale=scale,
+    )
+    bound = (
+        build_ni_skin_data(
+            _skin(["Bone"], [(0, 0, 1)]), positions=positions, bone_transforms=[transform]
+        )
+        .bone_list[0]
+        .bounding_sphere
+    )
+    expected = (positions @ rotation.T) * float(np.float32(scale)) + translation
+    center = np.array([bound.center.x, bound.center.y, bound.center.z])
+    assert np.linalg.norm(expected[0] - center) <= bound.radius
+
+
+@pytest.mark.parametrize(
+    "positions, message",
+    [
+        ([0, 0, 0], "finite Nx3"),
+        (np.zeros((2, 2)), "finite Nx3"),
+        ([[np.nan, 0, 0]], "finite Nx3"),
+        ([[np.inf, 0, 0]], "finite Nx3"),
+        ([[4e38, 0, 0]], "representable as float32"),
+        ([[-3e38, -3e38, -3e38], [3e38, 3e38, 3e38]], "representable as float32"),
+    ],
+)
+def test_skin_bounds_reject_invalid_positions(positions, message):
+    skin = _skin(["Bone"], [(index, 0, 1) for index in range(len(positions))])
+    with pytest.raises(ValueError, match=message):
+        build_ni_skin_data(skin, positions=positions)
+
+
+@pytest.mark.parametrize("vertex_index", [-1, 2, 0.5])
+def test_skin_bounds_reject_invalid_vertex_references(vertex_index):
+    skin = _skin(["Bone"], [(0, 0, 1)])
+    skin.vertex_indices = np.array([vertex_index])
+    with pytest.raises(ValueError, match="indices must reference positions"):
+        build_ni_skin_data(skin, positions=np.zeros((2, 3)))
 
 
 # ---- build_ni_skin_instance ----------------------------------------------
@@ -568,6 +729,29 @@ def test_build_ninode_tree_falls_back_to_identity_when_unstamped() -> None:
     assert len(built) == 1
     assert built[0].block.scale == pytest.approx(1.0)
     assert built[0].block.translation.x == pytest.approx(0.0)
+
+
+def test_build_ninode_tree_uses_authored_rest_matrices_relative_to_parent() -> None:
+    from nifblend.bridge.armature_in import node_local_matrix
+    from nifblend.bridge.armature_out import build_ninode_tree
+
+    root_matrix = np.eye(4, dtype=np.float32)
+    root_matrix[:3, 3] = (3, -2, 5)
+    child_local = np.array(
+        [[0, -1, 0, 0], [1, 0, 0, 2], [0, 0, 1, 0], [0, 0, 0, 1]], dtype=np.float32
+    )
+    root = SimpleNamespace(name="Root", parent=None, children=[], matrix_local=root_matrix)
+    child = SimpleNamespace(
+        name="Child", parent=root, children=[], matrix_local=root_matrix @ child_local
+    )
+    root.children = [child]
+    armature_obj = SimpleNamespace(data=SimpleNamespace(bones=[child, root]))
+
+    built = build_ninode_tree(armature_obj)
+
+    assert [bone.name for bone in built] == ["Root", "Child"]
+    np.testing.assert_allclose(node_local_matrix(built[0].block), root_matrix, atol=1e-6)
+    np.testing.assert_allclose(node_local_matrix(built[1].block), child_local, atol=1e-6)
 
 
 def test_build_ninode_tree_preserves_translation_and_scale() -> None:

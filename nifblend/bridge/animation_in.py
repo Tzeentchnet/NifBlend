@@ -57,18 +57,18 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import numpy.typing as npt
 
-from nifblend.format.generated.blocks import (
+from ..format.generated.blocks import (
     NiControllerSequence,
     NiTextKeyExtraData,
     NiTransformData,
     NiTransformInterpolator,
 )
-from nifblend.format.generated.enums import KeyType
-
+from ..format.generated.enums import KeyType
+from .action_curves import new_action_fcurve
 from .armature_in import _resolve_name as _resolve_node_name
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from nifblend.io.block_table import BlockTable
+    from ..io.block_table import BlockTable
 
 
 __all__ = [
@@ -762,9 +762,7 @@ def _emit_scalar_fcurve(
             "LINEAR",
         )
 
-    # ``action_group`` is the Blender keyword; some test fakes don't
-    # accept it -- fall back to a positional/no-group call.
-    fc = _new_fcurve(action, data_path=data_path, index=array_index, group=group)
+    fc = new_action_fcurve(action, data_path=data_path, index=array_index, group=group)
 
     kf = fc.keyframe_points
     if hasattr(kf, "add"):
@@ -780,21 +778,17 @@ def _emit_scalar_fcurve(
         # ``foreach_set`` path uses the underlying enum integer, so we
         # set via a per-point fallback if the int code path isn't
         # supported by the test fake.
-        with contextlib.suppress(TypeError, ValueError, AttributeError):
+        try:
             kf.foreach_set(
                 "interpolation",
                 np.full(n, _INTERP_STRING_TO_BLENDER_CODE.get(interp_code, 0), dtype=np.int32),
             )
+        except (TypeError, ValueError, AttributeError):
+            for point in kf:
+                point.interpolation = interp_code
+    if hasattr(fc, "update"):
+        fc.update()
     return fc
-
-
-def _new_fcurve(action: Any, *, data_path: str, index: int, group: str) -> Any:
-    """Create one fcurve, tolerating fakes that don't accept ``action_group``."""
-    fcurves = action.fcurves
-    try:
-        return fcurves.new(data_path=data_path, index=index, action_group=group)
-    except TypeError:
-        return fcurves.new(data_path=data_path, index=index)
 
 
 # Blender's underlying interpolation enum integer codes. Documented in

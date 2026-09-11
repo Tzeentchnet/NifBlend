@@ -1,19 +1,9 @@
-"""Phase 9b: clean-room Starfield ``.mesh`` binary decoder / encoder.
+"""Starfield v1/v2 mesh records, decoded into metric geometry arrays.
 
-Decodes the v1 Starfield mesh format into the same dense numpy arrays
-that the existing :class:`~nifblend.bridge.mesh_in.MeshData` shape
-produces for FO4 / FO76 / SSE, so the downstream bridge layer
-(:mod:`nifblend.bridge.games.starfield`) can reuse every existing
-materialisation path verbatim.
-
-Format reference: :doc:`UPSTREAM_STARFIELD <UPSTREAM_STARFIELD>` — the
-binary layout was authored from public reverse-engineering notes (no
-SGB MIT-licensed source ported).
-
-Scope: the headline geometry surface (positions / indices / UVs /
-colours / normals / tangents / per-vertex skin influences). Meshlet and
-cull-data trailers are recognised but skipped — they're GPU-pipeline
-hints, not source-of-truth geometry, and parsing them is deferred to v2.
+The source-backed layout and validation limits are documented in
+``docs/format/UPSTREAM_STARFIELD.md``. LOD index buffers, meshlets and
+culling records are retained; the bridge currently imports the main buffer.
+The writer is a codec helper, not a game-validated Starfield exporter.
 """
 
 from __future__ import annotations
@@ -55,7 +45,7 @@ __all__ = [
 #: Currently observed magic / format version for v1 ``.mesh`` files.
 STARFIELD_MESH_MAGIC: Final[int] = 1
 
-#: Snorm scale divisor for i16-packed positions (``scale != 1.0`` path).
+#: Positive signed-normalized position divisor; negative values use 32768.
 _SNORM_DIV: Final[float] = 32767.0
 
 #: Unorm scale divisor for u16-packed bone weights.
@@ -64,23 +54,24 @@ _UNORM16_DIV: Final[float] = 65535.0
 
 @dataclass(slots=True)
 class StarfieldMeshLOD:
-    """One LOD slice — index-buffer offset + length + engine-side distance."""
+    """One independent LOD index buffer; distance is legacy metadata, not serialized."""
 
     start_index: int
     num_indices: int
     distance: float = 0.0
+    triangles: npt.NDArray[np.uint32] | None = None
 
 
 @dataclass(slots=True)
 class StarfieldMeshData:
-    """Decoded Starfield ``.mesh`` v1 contents.
+    """Decoded Starfield ``.mesh`` v1/v2 contents in metric coordinates.
 
     Mirrors the shape of :class:`~nifblend.bridge.mesh_in.MeshData`
     (positions / triangles / normals / uvs / colours / skin) so the
     bridge layer can adapt with a thin shim. The ``magic`` and
     ``num_weights_per_vertex`` fields are preserved verbatim so a
-    ``read_starfield_mesh`` -> ``write_starfield_mesh`` round-trip is
-    byte-equivalent for the geometry surface.
+    decoded records can be encoded again. Quantization and unused packed
+    normal bits mean general byte-exact round-trips are not guaranteed.
     """
 
     magic: int = STARFIELD_MESH_MAGIC
@@ -97,9 +88,12 @@ class StarfieldMeshData:
     colors: npt.NDArray[np.float32] | None = None  # (N, 4) RGBA in [0, 1]
     normals: npt.NDArray[np.float32] | None = None  # (N, 3) unit
     tangents: npt.NDArray[np.float32] | None = None  # (N, 3) unit
-    bone_indices: npt.NDArray[np.uint8] | None = None  # (N, K)
+    bone_indices: npt.NDArray[np.uint16] | None = None  # (N, K)
     bone_weights: npt.NDArray[np.float32] | None = None  # (N, K)
     lods: list[StarfieldMeshLOD] = field(default_factory=list)
+    tangent_signs: npt.NDArray[np.float32] | None = None
+    meshlets: npt.NDArray[np.uint32] = field(default_factory=lambda: np.empty((0, 4), dtype=np.uint32))
+    cull_data: npt.NDArray[np.float32] = field(default_factory=lambda: np.empty((0, 6), dtype=np.float32))
 
 
 # ---- detection ------------------------------------------------------------
@@ -120,14 +114,14 @@ def is_starfield_mesh(stream: IO[bytes]) -> bool:
     if len(head) != 4:
         return False
     magic = int.from_bytes(head, "little", signed=False)
-    return magic in (STARFIELD_MESH_MAGIC,)
+    return magic in (1, 2)
 
 
 # ---- normal / tangent packing --------------------------------------------
 #
 # Starfield packs unit vectors into a 10/10/10/2 unsigned int. Each axis
 # is unorm-encoded in 10 bits (range [0, 1023]); decode by mapping
-# ``v / 1023 * 2 - 1`` and renormalising. The 2-bit field is a "sign of
+# ``v / 1023 * 2 - 1``. The 2-bit field is a "sign of
 # the cross product" for tangent-handedness; on the normal stream it is
 # ignored.
 
@@ -136,18 +130,14 @@ def _unpack_10_10_10(packed: npt.NDArray[np.uint32]) -> npt.NDArray[np.float32]:
     """Decode an ``(N,)`` u32 stream of 10/10/10/2 packed unit vectors."""
     if packed.size == 0:
         return np.empty((0, 3), dtype=np.float32)
-    x = (packed & 0x3FF).astype(np.float32)
-    y = ((packed >> 10) & 0x3FF).astype(np.float32)
-    z = ((packed >> 20) & 0x3FF).astype(np.float32)
+    x = (packed & 0x3FF).astype(np.float64)
+    y = ((packed >> 10) & 0x3FF).astype(np.float64)
+    z = ((packed >> 20) & 0x3FF).astype(np.float64)
     out = np.empty((packed.size, 3), dtype=np.float32)
-    out[:, 0] = x / 1023.0 * 2.0 - 1.0
-    out[:, 1] = y / 1023.0 * 2.0 - 1.0
-    out[:, 2] = z / 1023.0 * 2.0 - 1.0
-    # Renormalise; a packed unit vector decodes to roughly-unit length but
-    # quantisation drifts away from exactly 1.0.
-    lengths = np.linalg.norm(out, axis=1, keepdims=True)
-    lengths[lengths == 0.0] = 1.0
-    return out / lengths
+    out[:, 0] = x / 511.5 - 1.0
+    out[:, 1] = y / 511.5 - 1.0
+    out[:, 2] = z / 511.5 - 1.0
+    return out
 
 
 def _pack_10_10_10(vectors: npt.NDArray[np.float32]) -> npt.NDArray[np.uint32]:
@@ -169,14 +159,14 @@ def _pack_10_10_10(vectors: npt.NDArray[np.float32]) -> npt.NDArray[np.uint32]:
 
 
 def read_starfield_mesh(stream: IO[bytes]) -> StarfieldMeshData:
-    """Decode a Starfield v1 ``.mesh`` from ``stream``.
+    """Decode Starfield v1/v2 records, including counted LOD and trailer arrays.
 
     Raises ``ValueError`` when the magic is unrecognised; ``EOFError``
     propagates from the underlying scalar / bulk-array primitives when
     a section is truncated.
     """
     magic = read_u32(stream)
-    if magic not in (STARFIELD_MESH_MAGIC,):
+    if magic not in (1, 2):
         raise ValueError(f"unrecognised Starfield .mesh magic: {magic!r}")
 
     num_indices = read_u32(stream)
@@ -188,6 +178,8 @@ def read_starfield_mesh(stream: IO[bytes]) -> StarfieldMeshData:
     triangles = indices_flat.astype(np.uint32, copy=False).reshape(-1, 3)
 
     scale = read_f32(stream)
+    if not np.isfinite(scale) or scale <= 0:
+        raise ValueError("Starfield position scale must be positive and finite")
     num_weights_per_vertex = read_u32(stream)
 
     num_positions = read_u32(stream)
@@ -211,27 +203,37 @@ def read_starfield_mesh(stream: IO[bytes]) -> StarfieldMeshData:
     normals = _unpack_10_10_10(read_array_u32(stream, num_normals)) if num_normals else None
 
     num_tangents = read_u32(stream)
-    tangents = _unpack_10_10_10(read_array_u32(stream, num_tangents)) if num_tangents else None
+    packed_tangents = read_array_u32(stream, num_tangents)
+    tangents = _unpack_10_10_10(packed_tangents) if num_tangents else None
+    tangent_signs = ((packed_tangents >> 30).astype(np.float32) / 3 * 2 - 1) if num_tangents else None
 
     num_weights = read_u32(stream)
-    bone_indices: npt.NDArray[np.uint8] | None = None
+    bone_indices: npt.NDArray[np.uint16] | None = None
     bone_weights: npt.NDArray[np.float32] | None = None
-    if num_weights and num_weights_per_vertex:
-        k = int(num_weights_per_vertex)
-        bone_indices = read_array_u8(stream, num_weights * k).reshape(-1, k)
-        raw_w = read_array_u16(stream, num_weights * k).reshape(-1, k)
-        bone_weights = raw_w.astype(np.float32) / _UNORM16_DIV
+    if num_weights:
+        if not num_weights_per_vertex or num_weights != num_positions * num_weights_per_vertex:
+            raise ValueError("Starfield weight count does not match vertex count and influence width")
+        pairs = read_array_u16(stream, num_weights * 2).reshape(num_positions, num_weights_per_vertex, 2)
+        bone_indices = pairs[:, :, 0].copy()
+        bone_weights = pairs[:, :, 1].astype(np.float32) / _UNORM16_DIV
 
     num_lods = read_u32(stream)
     lods: list[StarfieldMeshLOD] = []
     for _ in range(num_lods):
-        start = read_u32(stream)
         count = read_u32(stream)
-        distance = read_f32(stream)
-        lods.append(StarfieldMeshLOD(start_index=start, num_indices=count, distance=distance))
+        if count % 3:
+            raise ValueError("Starfield LOD index count must be a multiple of 3")
+        lod_triangles = read_array_u16(stream, count).astype(np.uint32).reshape(-1, 3)
+        lods.append(StarfieldMeshLOD(start_index=0, num_indices=count, triangles=lod_triangles))
 
-    # Trailing meshlet / culldata streams are skipped; we don't consume them
-    # in v1.1 import. The file may legitimately end after the LOD list.
+    meshlets = read_array_u32(stream, read_u32(stream) * 4).reshape(-1, 4)
+    cull_data = read_array_f32(stream, read_u32(stream) * 6).reshape(-1, 6)
+    for count in (num_uvs, num_uvs2, num_colors, num_normals, num_tangents):
+        if count not in (0, num_positions):
+            raise ValueError("Starfield attribute count does not match positions")
+    for index_buffer in [triangles, *(lod.triangles for lod in lods)]:
+        if index_buffer.size and int(index_buffer.max()) >= num_positions:
+            raise ValueError("Starfield triangle index exceeds vertex count")
     return StarfieldMeshData(
         magic=magic,
         scale=scale,
@@ -246,6 +248,9 @@ def read_starfield_mesh(stream: IO[bytes]) -> StarfieldMeshData:
         bone_indices=bone_indices,
         bone_weights=bone_weights,
         lods=lods,
+        tangent_signs=tangent_signs,
+        meshlets=meshlets,
+        cull_data=cull_data,
     )
 
 
@@ -254,11 +259,9 @@ def _read_positions(
 ) -> npt.NDArray[np.float32]:
     if count == 0:
         return np.empty((0, 3), dtype=np.float32)
-    if scale == 1.0:
-        flat = read_array_f32(stream, count * 3)
-        return flat.reshape(-1, 3)
     raw = read_array_u16(stream, count * 3).view(np.int16).reshape(-1, 3)
-    return raw.astype(np.float32) / _SNORM_DIV * float(scale)
+    divisor = np.where(raw < 0, 32768.0, _SNORM_DIV)
+    return (raw.astype(np.float64) / divisor * float(scale)).astype(np.float32)
 
 
 def _read_half_uvs(stream: IO[bytes], count: int) -> npt.NDArray[np.float32]:
@@ -272,12 +275,14 @@ def _read_half_uvs(stream: IO[bytes], count: int) -> npt.NDArray[np.float32]:
 def write_starfield_mesh(stream: IO[bytes], data: StarfieldMeshData) -> None:
     """Encode a :class:`StarfieldMeshData` back to ``stream``.
 
-    Round-trip discipline: the geometry surface (positions / triangles /
-    UVs / colours / normals / tangents / skin / LODs) is byte-equivalent
-    when the input came from :func:`read_starfield_mesh`. Trailing
-    meshlet / culldata streams are not emitted (the v1.1 import slice
-    does not consume them either).
+    Positions, weights, colors and vectors are quantized to their wire
+    representations. LOD triangles and counted trailers are emitted, but
+    game-side export acceptance and arbitrary byte identity are unverified.
     """
+    if data.magic not in (1, 2):
+        raise ValueError(f"unrecognised Starfield .mesh magic: {data.magic!r}")
+    if not np.isfinite(data.scale) or data.scale <= 0:
+        raise ValueError("Starfield position scale must be positive and finite")
     write_u32(stream, int(data.magic))
 
     triangles = data.triangles.reshape(-1).astype(np.uint16, copy=False)
@@ -301,24 +306,40 @@ def write_starfield_mesh(stream: IO[bytes], data: StarfieldMeshData) -> None:
         write_array_u8(stream, raw.reshape(-1))
 
     _write_packed_unit_section(stream, data.normals)
-    _write_packed_unit_section(stream, data.tangents)
+    if data.tangents is None:
+        write_u32(stream, 0)
+    else:
+        packed = _pack_10_10_10(data.tangents)
+        signs = data.tangent_signs if data.tangent_signs is not None else np.ones(len(packed))
+        packed |= np.rint((np.clip(signs, -1, 1) + 1) * 1.5).astype(np.uint32) << 30
+        write_u32(stream, len(packed))
+        write_array_u32(stream, packed)
 
     if data.bone_indices is None or data.bone_weights is None or data.num_weights_per_vertex == 0:
         write_u32(stream, 0)
     else:
-        n = int(data.bone_indices.shape[0])
-        write_u32(stream, n)
-        write_array_u8(stream, data.bone_indices.astype(np.uint8, copy=False).reshape(-1))
+        if data.bone_indices.shape != data.bone_weights.shape or data.bone_indices.shape != (
+            len(data.positions), data.num_weights_per_vertex
+        ):
+            raise ValueError("Starfield bone arrays must match positions and influence width")
+        write_u32(stream, int(data.bone_indices.size))
         raw_w = np.clip(np.rint(data.bone_weights * _UNORM16_DIV), 0, _UNORM16_DIV).astype(
             np.uint16
         )
-        write_array_u16(stream, raw_w.reshape(-1))
+        pairs = np.stack((data.bone_indices, raw_w), axis=-1).astype(np.uint16)
+        write_array_u16(stream, pairs.reshape(-1))
 
     write_u32(stream, len(data.lods))
     for lod in data.lods:
-        write_u32(stream, int(lod.start_index))
-        write_u32(stream, int(lod.num_indices))
-        write_f32(stream, float(lod.distance))
+        indices = lod.triangles
+        if indices is None:
+            indices = data.triangles.reshape(-1)[lod.start_index:lod.start_index + lod.num_indices]
+        write_u32(stream, int(indices.size))
+        write_array_u16(stream, indices.astype(np.uint16).reshape(-1))
+    write_u32(stream, len(data.meshlets))
+    write_array_u32(stream, data.meshlets.reshape(-1))
+    write_u32(stream, len(data.cull_data))
+    write_array_f32(stream, data.cull_data.reshape(-1))
 
 
 def _write_positions(
@@ -328,12 +349,8 @@ def _write_positions(
         return
     if positions.ndim != 2 or positions.shape[1] != 3:
         raise ValueError(f"expected (N, 3) positions, got shape {positions.shape}")
-    if scale == 1.0:
-        write_array_f32(stream, positions.astype(np.float32, copy=False).reshape(-1))
-        return
-    raw = np.clip(
-        np.rint(positions / float(scale) * _SNORM_DIV), -_SNORM_DIV - 1, _SNORM_DIV
-    ).astype(np.int16)
+    divisor = np.where(positions < 0, 32768.0, _SNORM_DIV)
+    raw = np.clip(np.rint(positions / float(scale) * divisor), -32768, 32767).astype(np.int16)
     write_array_u16(stream, raw.view(np.uint16).reshape(-1))
 
 

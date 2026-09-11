@@ -9,24 +9,25 @@ dataclass so downstream materialisation works unchanged.
 
 from __future__ import annotations
 
+import struct
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from nifblend.bridge.external_assets import ExternalAssetResolver
-from nifblend.bridge.games.starfield_material import (
-    StarfieldMaterialError,
-    load_starfield_material,
-)
-from nifblend.bridge.material_in import MaterialData
-from nifblend.bridge.mesh_in import BSGeometryMeshRef, MeshData, bsgeometry_mesh_refs
-from nifblend.bridge.skin_in import SkinData, _resolve_bone_names
-from nifblend.format.generated.blocks import BSGeometry, BSSkinInstance
-from nifblend.format.starfield_mesh import (
+from ...format.generated.blocks import BSGeometry, BSSkinInstance, SkinAttach
+from ...format.starfield_mesh import (
     StarfieldMeshData,
     read_starfield_mesh,
+)
+from ..external_assets import ExternalAssetResolver
+from ..material_in import MaterialData
+from ..mesh_in import BSGeometryMeshRef, MeshData, bsgeometry_mesh_refs
+from ..skin_in import SkinData, _resolve_bone_names
+from .starfield_material import (
+    StarfieldMaterialError,
+    load_starfield_material,
 )
 
 __all__ = [
@@ -38,10 +39,12 @@ __all__ = [
     "load_bsgeometry_material",
     "resolve_bsgeometry_bone_palette",
     "starfield_mesh_to_mesh_data",
+    "starfield_skin_to_skin_data",
     "walk_bsgeometry_external",
 ]
 
 _NULL_REF = 0xFFFFFFFF
+STARFIELD_METRIC_TO_NIF = 69.969
 
 
 class StarfieldExternalMeshError(RuntimeError):
@@ -65,22 +68,23 @@ def starfield_mesh_to_mesh_data(
     Bone-weight / bone-index widths are preserved verbatim; downstream
     skinning callers must accept the per-vertex K-wide layout.
     """
-    bone_indices_u8 = (
-        src.bone_indices.astype(np.uint8, copy=False)
+    bone_indices = (
+        src.bone_indices.astype(np.uint16, copy=False)
         if src.bone_indices is not None
         else None
     )
     return MeshData(
         name=name,
-        positions=src.positions.astype(np.float32, copy=False),
+        positions=(src.positions.astype(np.float64) * np.float32(STARFIELD_METRIC_TO_NIF)).astype(np.float32),
         triangles=src.triangles.astype(np.uint32, copy=False),
         normals=src.normals,
         tangents=src.tangents,
-        bitangents=None,
+        bitangents=(np.cross(src.normals, src.tangents) * src.tangent_signs[:, None])
+        if src.normals is not None and src.tangents is not None and src.tangent_signs is not None else None,
         uv=src.uv,
         vertex_colors=src.colors,
         bone_weights=src.bone_weights,
-        bone_indices=bone_indices_u8,
+        bone_indices=bone_indices,
     )
 
 
@@ -89,8 +93,12 @@ def decode_external_mesh(
     *,
     resolver: ExternalAssetResolver,
     name_prefix: str = "",
+    internal_lod_index: int = 0,
 ) -> StarfieldLODImport:
     """Resolve and decode one :class:`BSGeometryMeshRef`.
+
+    ``internal_lod_index=0`` selects base triangles; positive indices select
+    independent sidecar LOD buffers while retaining the full vertex streams.
 
     Raises :class:`StarfieldExternalMeshError` when the resolver returns
     ``None`` or the on-disk file fails to decode. Empty / unpopulated
@@ -101,6 +109,8 @@ def decode_external_mesh(
         raise StarfieldExternalMeshError(
             f"LOD{ref.lod_index} has no mesh reference"
         )
+    if not isinstance(internal_lod_index, int) or internal_lod_index < 0:
+        raise StarfieldExternalMeshError("Invalid internal LOD index; use 0 for base geometry")
 
     abs_path = resolver.resolve_mesh(ref.mesh_path)
     if abs_path is None:
@@ -111,16 +121,27 @@ def decode_external_mesh(
     try:
         with Path(abs_path).open("rb") as fh:
             decoded = read_starfield_mesh(fh)
-    except (OSError, ValueError, EOFError) as exc:
+    except (OSError, ValueError, EOFError, struct.error) as exc:
         raise StarfieldExternalMeshError(
             f"failed to decode {abs_path}: {exc}"
         ) from exc
 
+    if internal_lod_index > len(decoded.lods):
+        raise StarfieldExternalMeshError(
+            f"Unavailable internal LOD {internal_lod_index}; expected 0..{len(decoded.lods)}"
+        )
     name = f"{name_prefix}LOD{ref.lod_index}" if name_prefix else f"LOD{ref.lod_index}"
+    mesh = starfield_mesh_to_mesh_data(decoded, name=name)
+    if internal_lod_index:
+        triangles = decoded.lods[internal_lod_index - 1].triangles
+        if triangles is None or not len(triangles):
+            raise StarfieldExternalMeshError(f"Empty internal LOD {internal_lod_index}")
+        mesh.triangles = triangles.astype(np.uint32, copy=False)
+        mesh.name += f"_InternalLOD{internal_lod_index}"
     return StarfieldLODImport(
         lod_index=ref.lod_index,
         mesh_path=ref.mesh_path,
-        mesh=starfield_mesh_to_mesh_data(decoded, name=name),
+        mesh=mesh,
     )
 
 
@@ -139,6 +160,17 @@ def walk_bsgeometry_external(
     """
     successes: list[StarfieldLODImport] = []
     warnings: list[str] = []
+    if int(getattr(block, "flags", 0)) & 512:
+        for slot, item in enumerate(block.meshes):
+            if not item.has_mesh:
+                continue
+            decoded = getattr(item.mesh, "mesh_data", None)
+            if decoded is None:
+                warnings.append(f"LOD{slot} has no embedded mesh data")
+                continue
+            mesh = starfield_mesh_to_mesh_data(decoded, name=f"{name_prefix}LOD{slot}")
+            successes.append(StarfieldLODImport(lod_index=slot, mesh_path="", mesh=mesh))
+        return successes, warnings
     for ref in bsgeometry_mesh_refs(block):
         if not ref.has_mesh or not ref.mesh_path:
             continue
@@ -252,7 +284,8 @@ def load_bsgeometry_material(
         data = load_starfield_material(rel_path, resolver=resolver, name=name)
     except StarfieldMaterialError as exc:
         return None, str(exc)
-    return data, None
+    warnings = data.starfield_extras.get("import_warnings", [])
+    return data, "; ".join(warnings) if warnings else None
 
 
 # ---- Phase 9h: skinning -------------------------------------------------
@@ -281,6 +314,12 @@ def resolve_bsgeometry_bone_palette(
     skin_inst = blocks[skin_ref]
     if not isinstance(skin_inst, BSSkinInstance):
         return None
+    for reference in getattr(block, "extra_data_list", []) or []:
+        if not 0 <= int(reference) < len(blocks):
+            continue
+        attachment = blocks[int(reference)]
+        if isinstance(attachment, SkinAttach):
+            return [bytes(name.value).decode("utf-8") for name in attachment.bones]
     bone_refs = list(getattr(skin_inst, "bones", []) or [])
     return _resolve_bone_names(table, bone_refs)
 
@@ -307,6 +346,13 @@ def bsgeometry_skin_to_skin_data(
         return None
     bone_names = resolve_bsgeometry_bone_palette(block, table)
     if bone_names is None:
+        return None
+    return starfield_skin_to_skin_data(mesh, bone_names)
+
+
+def starfield_skin_to_skin_data(mesh: MeshData, bone_names: list[str]) -> SkinData | None:
+    """Pair sidecar influences with a persisted positional bone-name palette."""
+    if mesh.bone_indices is None or mesh.bone_weights is None:
         return None
 
     raw_idx = np.asarray(mesh.bone_indices)

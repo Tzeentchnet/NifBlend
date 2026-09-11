@@ -32,10 +32,11 @@ from typing import IO
 
 import numpy as np
 
-from nifblend.format import generated as _gen
-from nifblend.format.base import Block, ReadContext
-from nifblend.format.generated.structs import Footer, Header, SizedString
-
+from ..format import generated as _gen
+from ..format.base import Block, ReadContext
+from ..format.generated.structs import Footer, Header, SizedString
+from ..format.primitives import read_u32, write_u32
+from ..format.versions import pack_version
 from .header import read_nif_header, write_nif_header
 
 __all__ = ["BlockTable", "read_nif", "write_nif"]
@@ -103,13 +104,35 @@ def _resolve_block_class(name: str) -> type[Block]:
 # ---- read ------------------------------------------------------------------
 
 
+def _has_block_tag(version: int, type_name: str) -> bool:
+    return (
+        pack_version(5, 0, 0, 1) <= version <= pack_version(10, 1, 0, 106)
+        and not type_name.startswith("bhk")
+    )
+
+
 def read_nif(stream: IO[bytes]) -> BlockTable:
     """Parse a complete NIF file from ``stream`` into a :class:`BlockTable`."""
     header, ctx = read_nif_header(stream)
 
     blocks: list[Block] = []
+    inline_type_indices: dict[str, int] = {}
     for i in range(header.num_blocks):
-        type_name = _sized_string_to_str(header.block_types[header.block_type_index[i]])
+        if ctx.version < pack_version(5, 0, 0, 1):
+            inline_type = SizedString.read(stream, ctx)
+            type_name = _sized_string_to_str(inline_type)
+            if type_name not in inline_type_indices:
+                inline_type_indices[type_name] = len(header.block_types)
+                header.block_types.append(inline_type)
+                header.num_block_types = len(header.block_types)
+            header.block_type_index.append(inline_type_indices[type_name])
+        else:
+            type_name = _sized_string_to_str(header.block_types[header.block_type_index[i]])
+        if _has_block_tag(ctx.version, type_name):
+            tag_offset = stream.tell()
+            tag = read_u32(stream)
+            if tag != 0:
+                raise ValueError(f"block {i} ({type_name!r}) has nonzero tag {tag:#x} at {tag_offset}")
         cls = _resolve_block_class(type_name)
         start = stream.tell()
         blk = cls.read(stream, ctx)
@@ -153,6 +176,7 @@ def write_nif(stream: IO[bytes], table: BlockTable) -> None:
     """
     ctx = table.ctx
     header = table.header
+    ctx.strings = [bytes(value.value) for value in header.strings]
 
     # ---- pass 1: serialise every block, learn sizes & dedup type names ----
     payloads: list[bytes] = []
@@ -190,7 +214,11 @@ def write_nif(stream: IO[bytes], table: BlockTable) -> None:
 
     # ---- pass 2: write header + payloads + footer -------------------------
     write_nif_header(stream, header, ctx)
-    for payload in payloads:
+    for type_index, payload in zip(type_index_per_block, payloads, strict=True):
+        if ctx.version < pack_version(5, 0, 0, 1):
+            block_types[type_index].write(stream, ctx)
+        elif _has_block_tag(ctx.version, _sized_string_to_str(block_types[type_index])):
+            write_u32(stream, 0)
         stream.write(payload)
     table.footer.write(stream, ctx)
 

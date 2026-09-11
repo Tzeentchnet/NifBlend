@@ -15,6 +15,7 @@ writer without a real ``bpy``.
 from __future__ import annotations
 
 import os
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,8 +25,9 @@ import bpy
 from bpy.props import BoolProperty, IntProperty, StringProperty
 from bpy.types import Operator
 
-from nifblend.io.block_table import BlockTable, write_nif
-from nifblend.ops.export_nif import build_export_table
+from ..io.block_table import BlockTable, write_nif
+from ..io.writer import atomic_binary_writer
+from .export_nif import build_export_table
 
 __all__ = [
     "BatchExportItem",
@@ -82,27 +84,40 @@ def build_tables(
 # ---- worker-thread: serialise tables in parallel -------------------------
 
 
-def _write_one(item: BatchExportItem) -> BatchExportResult:
+def _write_one(item: BatchExportItem, *, overwrite: bool = True) -> BatchExportResult:
     res = BatchExportResult(path=item.path)
     try:
         item.path.parent.mkdir(parents=True, exist_ok=True)
-        with open(item.path, "wb") as fh:
+        with atomic_binary_writer(item.path, overwrite=overwrite) as fh:
             write_nif(fh, item.table)
-        res.bytes_written = item.path.stat().st_size
+            bytes_written = fh.tell()
+        res.bytes_written = bytes_written
     except Exception as exc:
         res.error = f"write failed: {exc}"
     return res
 
 
 def write_tables(
-    items: list[BatchExportItem], *, max_workers: int | None = None
+    items: list[BatchExportItem], *, max_workers: int | None = None, overwrite: bool = True
 ) -> list[BatchExportResult]:
-    """Serialise every item in parallel; result order matches input."""
+    """Write in parallel, returning results in input order and rejecting path conflicts.
+
+    Overwrite protection is enforced at publication even if another process
+    creates a destination after the operator's early existence check.
+    """
     if not items:
         return []
+    keys = [os.path.normcase(os.path.realpath(item.path)) for item in items]
+    counts = Counter(keys)
+
+    def write_item(item: BatchExportItem, key: str) -> BatchExportResult:
+        if counts[key] > 1:
+            return BatchExportResult(path=item.path, error="duplicate destination in batch")
+        return _write_one(item, overwrite=overwrite)
+
     workers = max_workers if max_workers and max_workers > 0 else min(32, (os.cpu_count() or 1) + 4)
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        return list(pool.map(_write_one, items))
+        return list(pool.map(write_item, items, keys))
 
 
 # ---- operator -------------------------------------------------------------
@@ -147,7 +162,11 @@ class NIFBLEND_OT_export_batch(Operator):
             self.report({"WARNING"}, "Select at least one mesh object to export")
             return {"CANCELLED"}
 
-        items = build_tables(meshes, self.directory)
+        try:
+            items = build_tables(meshes, self.directory)
+        except Exception as exc:
+            self.report({"ERROR"}, f"Failed to build export tables: {exc}")
+            return {"CANCELLED"}
         if not self.overwrite:
             kept: list[BatchExportItem] = []
             skipped = 0
@@ -163,7 +182,9 @@ class NIFBLEND_OT_export_batch(Operator):
                 )
             items = kept
 
-        results = write_tables(items, max_workers=self.max_workers or None)
+        results = write_tables(
+            items, max_workers=self.max_workers or None, overwrite=self.overwrite
+        )
         errors = [r for r in results if r.error is not None]
         for err in errors:
             self.report({"WARNING"}, f"{err.path.name}: {err.error}")

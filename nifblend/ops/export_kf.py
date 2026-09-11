@@ -21,17 +21,19 @@ from bpy.props import EnumProperty, FloatProperty, StringProperty
 from bpy.types import Operator
 from bpy_extras.io_utils import ExportHelper
 
-from nifblend.bridge.animation_out import (
+from ..bridge.action_curves import iter_all_action_fcurves
+from ..bridge.animation_out import (
     DEFAULT_FPS,
     animation_data_from_blender,
     assemble_kf_block_table,
 )
-from nifblend.bridge.object_props import read_profile_from_object
-from nifblend.format.versions import GameProfile
-from nifblend.io.block_table import write_nif
+from ..bridge.object_props import read_profile_from_object
+from ..format.versions import GameProfile
+from ..io.block_table import write_nif
+from ..io.writer import atomic_binary_writer
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from nifblend.bridge.animation_out import AnimationData
+    from ..bridge.animation_out import AnimationData
 
 __all__ = ["VERSION_PRESETS", "NIFBLEND_OT_export_kf"]
 
@@ -133,7 +135,11 @@ class NIFBLEND_OT_export_kf(Operator, ExportHelper):
             )
             return {"CANCELLED"}
 
-        actions = self._collect_actions(target)
+        try:
+            actions = self._collect_actions(target)
+        except Exception as exc:
+            self.report({"ERROR"}, f"Failed to inspect Actions: {exc}")
+            return {"CANCELLED"}
         if not actions:
             self.report(
                 {"ERROR"},
@@ -147,7 +153,7 @@ class NIFBLEND_OT_export_kf(Operator, ExportHelper):
         for action in actions:
             try:
                 anim = animation_data_from_blender(
-                    action, fps=float(self.fps), pose_bones=pose_bones
+                    action, fps=float(self.fps), pose_bones=pose_bones, owner=target
                 )
             except Exception as exc:  # surface per-action failure
                 warnings.append(f"{getattr(action, 'name', '?')!r}: {exc}")
@@ -159,17 +165,16 @@ class NIFBLEND_OT_export_kf(Operator, ExportHelper):
             return {"CANCELLED"}
 
         version, user_version, bs_version = VERSION_PRESETS[preset]
-        table = assemble_kf_block_table(
-            anims,
-            version=version,
-            user_version=user_version,
-            bs_version=bs_version,
-        )
-
         try:
-            with open(self.filepath, "wb") as fh:
+            table = assemble_kf_block_table(
+                anims,
+                version=version,
+                user_version=user_version,
+                bs_version=bs_version,
+            )
+            with atomic_binary_writer(self.filepath) as fh:
                 write_nif(fh, table)
-        except OSError as exc:
+        except Exception as exc:
             self.report({"ERROR"}, f"Failed to write {self.filepath!r}: {exc}")
             return {"CANCELLED"}
 
@@ -244,7 +249,7 @@ class NIFBLEND_OT_export_kf(Operator, ExportHelper):
 
 def _action_targets_armature(action: Any, bone_names: set[str]) -> bool:
     """Return ``True`` if ``action`` has at least one ``pose.bones["X"].*`` fcurve."""
-    for fc in getattr(action, "fcurves", ()) or ():
+    for fc in iter_all_action_fcurves(action):
         path = getattr(fc, "data_path", "") or ""
         if not path.startswith('pose.bones["'):
             continue
