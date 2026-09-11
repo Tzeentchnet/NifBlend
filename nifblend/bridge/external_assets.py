@@ -137,12 +137,12 @@ def collect_extra_roots(
     primary: str, candidates: Sequence[str]
 ) -> tuple[str, ...]:
     """Return ``candidates`` minus ``primary`` (case-insensitive), filtered for non-empty."""
-    seen = {os.path.normcase(primary)} if primary else set()
+    seen = {os.path.normcase(primary).casefold()} if primary else set()
     out: list[str] = []
     for c in candidates:
         if not c:
             continue
-        key = os.path.normcase(c)
+        key = os.path.normcase(c).casefold()
         if key in seen:
             continue
         seen.add(key)

@@ -93,7 +93,8 @@ NifBlend remains pre-alpha.
   owner's slot. Report ambiguous slots and unsupported layer/strip layouts.
 - Correct Starfield position/weight/LOD/trailer layouts, unit conversion, wide
   bone indices and smooth normals. Share canonical `geometries/` resolution across
-  loose and packed imports with exact-path precedence.
+  loose and packed imports with exact-path precedence, and deduplicate configured
+  asset roots case-insensitively on every host platform.
 - Make Starfield mesh/material reloads repeatable and failure-safe, preserving
   source references, name-mapped weights, placement and shared-data siblings.
   Correct material zero values/PBR channels and replace object-ID extras caching
